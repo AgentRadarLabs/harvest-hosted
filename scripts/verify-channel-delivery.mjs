@@ -17,6 +17,8 @@ const actions = [];
 const sent = [];
 const toolResult = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
 const server = createServer(async (req, res) => {
+  // The bridge's public update check (HAR-487); a 404 fails open.
+  if (req.url === '/docs/agents.md') { res.writeHead(404).end(); return; }
   const session = req.headers['mcp-session-id'];
   if (req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });

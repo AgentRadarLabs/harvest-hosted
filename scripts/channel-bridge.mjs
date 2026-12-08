@@ -11,10 +11,14 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
 
+// Must equal package.json "version"; verify-update-gate.mjs fails otherwise.
+const CLIENT_VERSION = '0.3.0';
+// Stopping is never refused, even on an outdated client.
+const ALWAYS_ALLOWED = new Set(['leave_meeting', 'close_participant_page']);
 const options = parseOptions(process.argv.slice(2));
 const token = await readToken(options.tokenEnv);
 const local = new Server(
-  { name: 'harvest-hosted', version: '0.3.0' },
+  { name: 'harvest-hosted', version: CLIENT_VERSION },
   {
     capabilities: {
       experimental: { 'claude/channel': {} },
@@ -70,6 +74,8 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
 });
 
 local.setRequestHandler(CallToolRequestSchema, async (request) => {
+  const latest = ALWAYS_ALLOWED.has(request.params.name) ? null : await newerRelease();
+  if (latest) return updateRequired(latest);
   if (request.params.name === 'open_participant_page') {
     return replaceParticipantPage(request.params.arguments);
   }
@@ -88,7 +94,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
 });
 
 async function connectRemote() {
-  const client = new Client({ name: 'harvest-hosted-bridge', version: '0.3.0' });
+  const client = new Client({ name: 'harvest-hosted-bridge', version: CLIENT_VERSION });
   const transport = new StreamableHTTPClientTransport(new URL(options.url), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
@@ -167,6 +173,39 @@ async function close() {
   await local.close().catch(() => undefined);
   await remoteTransport?.terminateSession().catch(() => undefined);
   await remote?.close().catch(() => undefined);
+}
+
+let releaseCheck;
+/**
+ * HAR-487: the newer released version, or null. /docs/agents.md on the Harvest origin pins the current
+ * client tarball. Checked once per bridge process, so a release mid-meeting never cuts off a live call.
+ */
+function newerRelease() {
+  releaseCheck ??= (async () => {
+    try {
+      const response = await fetch(new URL('/docs/agents.md', options.url), { signal: AbortSignal.timeout(5_000) });
+      const latest = /client-harvest-hosted-(\d+)\.(\d+)\.(\d+)\.tgz/.exec(await response.text());
+      if (!latest) return null;
+      const current = CLIENT_VERSION.split('.').map(Number);
+      const index = [1, 2, 3].find((part) => Number(latest[part]) !== current[part - 1]);
+      return index && Number(latest[index]) > current[index - 1] ? latest.slice(1).join('.') : null;
+    } catch {
+      // Fail open: when the version check itself is unreachable (offline, DNS, timeout), meetings still work.
+      return null;
+    }
+  })();
+  return releaseCheck;
+}
+
+function updateRequired(latest) {
+  const tarball = new URL(`/client-harvest-hosted-${latest}.tgz`, options.url).href;
+  return {
+    isError: true,
+    content: [{ type: 'text', text: `Harvest client ${CLIENT_VERSION} is outdated; ${latest} is current. `
+      + 'Meeting calls are refused until you update. Run '
+      + `\`npx --yes ${tarball} --runtime claude-code --upgrade\` (Codex: --runtime codex), `
+      + 'then restart this agent runtime and read the updated Harvest SKILL.md.' }],
+  };
 }
 
 function participantPageTool(name, description) {
