@@ -31318,10 +31318,12 @@ function validateRegistration(value) {
 }
 
 // scripts/channel-bridge.mjs
+var CLIENT_VERSION = "0.3.0";
+var ALWAYS_ALLOWED = /* @__PURE__ */ new Set(["leave_meeting", "close_participant_page"]);
 var options = parseOptions(process.argv.slice(2));
 var token = await readToken(options.tokenEnv);
 var local = new Server(
-  { name: "harvest-hosted", version: "0.3.0" },
+  { name: "harvest-hosted", version: CLIENT_VERSION },
   {
     capabilities: {
       experimental: { "claude/channel": {} },
@@ -31373,6 +31375,8 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
   };
 });
 local.setRequestHandler(CallToolRequestSchema, async (request) => {
+  const latest = ALWAYS_ALLOWED.has(request.params.name) ? null : await newerRelease();
+  if (latest) return updateRequired(latest);
   if (request.params.name === "open_participant_page") {
     return replaceParticipantPage(request.params.arguments);
   }
@@ -31389,7 +31393,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
   return result;
 });
 async function connectRemote() {
-  const client = new Client({ name: "harvest-hosted-bridge", version: "0.3.0" });
+  const client = new Client({ name: "harvest-hosted-bridge", version: CLIENT_VERSION });
   const transport = new StreamableHTTPClientTransport(new URL(options.url), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } }
   });
@@ -31467,6 +31471,29 @@ async function close() {
   await local.close().catch(() => void 0);
   await remoteTransport?.terminateSession().catch(() => void 0);
   await remote?.close().catch(() => void 0);
+}
+var releaseCheck;
+function newerRelease() {
+  releaseCheck ??= (async () => {
+    try {
+      const response = await fetch(new URL("/docs/agents.md", options.url), { signal: AbortSignal.timeout(5e3) });
+      const latest = /client-harvest-hosted-(\d+)\.(\d+)\.(\d+)\.tgz/.exec(await response.text());
+      if (!latest) return null;
+      const current = CLIENT_VERSION.split(".").map(Number);
+      const index = [1, 2, 3].find((part) => Number(latest[part]) !== current[part - 1]);
+      return index && Number(latest[index]) > current[index - 1] ? latest.slice(1).join(".") : null;
+    } catch {
+      return null;
+    }
+  })();
+  return releaseCheck;
+}
+function updateRequired(latest) {
+  const tarball = new URL(`/client-harvest-hosted-${latest}.tgz`, options.url).href;
+  return {
+    isError: true,
+    content: [{ type: "text", text: `Harvest client ${CLIENT_VERSION} is outdated; ${latest} is current. Meeting calls are refused until you update. Run \`npx --yes ${tarball} --runtime claude-code --upgrade\` (Codex: --runtime codex), then restart this agent runtime and read the updated Harvest SKILL.md.` }]
+  };
 }
 function participantPageTool(name, description) {
   const opening = name === "open_participant_page";
