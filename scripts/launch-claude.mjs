@@ -8,6 +8,7 @@
 // flag is not something a user should have to remember, so it lives here.
 //
 //   harvest-hosted claude [any claude arguments]
+//   harvest-hosted claude --voice [--model sonnet|haiku] "Join <meet url>"   (lean in-call session, HAR-598)
 //
 // Everything after `claude` is forwarded untouched and in order, the working directory is the one
 // the user was in, and Claude's exit status is this process's exit status. Nothing about the

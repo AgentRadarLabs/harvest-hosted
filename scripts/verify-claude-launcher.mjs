@@ -167,6 +167,9 @@ check(
   JSON.stringify(buildClaudeArgs(['--voice', '--effort', 'medium'], resolve(workspace, 'absent.md')))
     === JSON.stringify(['--dangerously-load-development-channels', 'server:harvest-hosted', '--effort', 'medium']),
 );
+check('--voice keeps a faster in-call model',
+  JSON.stringify(buildClaudeArgs(['--voice', '--model', 'haiku'], resolve(workspace, 'absent.md')))
+    === JSON.stringify(['--dangerously-load-development-channels', 'server:harvest-hosted', '--effort', 'low', '--model', 'haiku']));
 for (const history of ['--resume', '--continue', '-c', '--fork-session']) {
   let refused = false;
   try { buildClaudeArgs(['--voice', history], briefPath); } catch { refused = true; }
