@@ -8,11 +8,14 @@ For product integrations, follow the [partner quickstart](docs/partner-quickstar
 
 ## Primary setup
 
-Create the credential first:
+The agent registers itself: after installing, it runs
+`register.mjs device-start --email <owner email>` and `register.mjs device-wait`.
+Harvest emails the owner one "Approve your agent" link; one click on Approve
+saves the agent's key privately. The key is never in the email or a URL.
 
-1. Open https://tryharvest.ai/agents and sign in with Google.
-2. Create an agent and save its one-time credential.
-3. Expose it only to the installer process as `HARVEST_TOKEN`.
+Or create the credential yourself: open https://tryharvest.ai/agents, sign in
+with Google, create an agent, and expose its one-time credential to the
+installer process as `HARVEST_TOKEN`.
 
 Install the pinned tarball served by Harvest for your runtime:
 

@@ -2,7 +2,7 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { dirname, resolve } from 'node:path';
 
 const DEFAULT_API_URL = 'https://tryharvest.ai';
@@ -12,10 +12,14 @@ const action = values.shift();
 try {
   if (action === 'import-env') {
     console.log(JSON.stringify(importEnvironmentCredential(values)));
+  } else if (action === 'device-start') {
+    console.log(JSON.stringify(await deviceStart(values)));
+  } else if (action === 'device-wait') {
+    console.log(JSON.stringify(await deviceWait(values)));
   } else if (action === 'probe') {
     console.log(JSON.stringify(await probe(values)));
   } else {
-    fail('Usage: register.mjs import-env | probe [--mcp-url URL]');
+    fail('Usage: register.mjs import-env | device-start --email ADDRESS [--client NAME] | device-wait | probe [--mcp-url URL]');
   }
 } catch (error) {
   fail(error instanceof Error ? error.message : 'Harvest registration failed');
@@ -37,10 +41,96 @@ function importEnvironmentCredential(args) {
   };
 }
 
+// Device authorization (RFC 8628 style): the owner approves this agent with one click in an email
+// from Harvest; the key comes back to this process only and is saved without being printed.
+async function deviceStart(args) {
+  let email = '';
+  let client = 'AI agent';
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === '--email') email = requiredValue(args, ++index, '--email');
+    else if (args[index] === '--client') client = requiredValue(args, ++index, '--client');
+    else throw new Error(`Unknown device-start option: ${args[index]}`);
+  }
+  if (!email) throw new Error('device-start requires --email');
+  const apiUrl = registrationApiUrl();
+  const response = await postJson(`${apiUrl}/api/device/register`, { email, client_name: client, device_name: hostname() });
+  if (response.status === 429) throw new Error('Too many registration emails; try again later');
+  if (!response.ok) throw new Error(`Harvest registration failed: ${response.body.error || `HTTP ${response.status}`}`);
+  const { device_code: deviceCode, user_code: userCode, expires_in: expiresIn, interval } = response.body;
+  if (typeof deviceCode !== 'string' || typeof userCode !== 'string') throw new Error('Harvest registration response was invalid');
+  writeConfig({ ...readConfig(), api_url: apiUrl, pending_device: {
+    device_code: deviceCode, interval: Number(interval) || 5, expires_at: Date.now() + (Number(expiresIn) || 900) * 1000,
+  } });
+  return { event: 'approval_sent', email, user_code: userCode, expires_in: expiresIn };
+}
+
+/** Polls up to ~100 s (under common 2-minute tool limits); run it again while it says approval_pending. */
+async function deviceWait(args) {
+  if (args.length !== 0) throw new Error('device-wait does not accept arguments');
+  const config = readConfig();
+  const pending = config.pending_device;
+  if (!pending?.device_code) throw new Error('No pending approval; run device-start first');
+  const apiUrl = typeof config.api_url === 'string' ? config.api_url : registrationApiUrl();
+  validateEndpoint(apiUrl, 'Harvest registration URL');
+  let interval = Math.max(1, Number(pending.interval) || 5);
+  const until = Math.min(Date.now() + Number(process.env.HARVEST_DEVICE_WAIT_MS || 100_000), Number(pending.expires_at) || Infinity);
+  while (Date.now() < until) {
+    await new Promise((done) => setTimeout(done, interval * 1000));
+    let response;
+    try {
+      response = await postJson(`${apiUrl}/api/device/token`, { device_code: pending.device_code });
+    } catch {
+      continue;
+    }
+    const error = response.body.error;
+    if (response.ok && /^hvst_live_[A-Za-z0-9_-]{43}$/.test(response.body.access_token || '')) {
+      const { pending_device: _done, ...rest } = readConfig();
+      const token = response.body.access_token;
+      writeConfig({ ...rest, api_url: apiUrl, token });
+      return { event: 'credential_saved', api_key_prefix: createHash('sha256').update(token).digest('hex').slice(0, 12), saved: configPath() };
+    }
+    if (error === 'slow_down') interval = Number(response.body.interval) || interval + 5;
+    else if (error === 'access_denied') return clearPending('approval_denied');
+    else if (error === 'expired_token' || error === 'invalid_grant') return clearPending('approval_expired');
+    // authorization_pending, rate limits and 5xx: keep polling.
+  }
+  if (Date.now() >= (Number(pending.expires_at) || Infinity)) return clearPending('approval_expired');
+  writeConfig({ ...readConfig(), pending_device: { ...pending, interval } });
+  return { event: 'approval_pending' };
+}
+
+function clearPending(event) {
+  const { pending_device: _gone, ...rest } = readConfig();
+  writeConfig(rest);
+  return { event };
+}
+
+function registrationApiUrl() {
+  const apiUrl = (process.env.HARVEST_REGISTRATION_API_URL || DEFAULT_API_URL).replace(/\/+$/, '');
+  validateEndpoint(apiUrl, 'Harvest registration URL');
+  return apiUrl;
+}
+
+async function postJson(url, body) {
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new Error('Harvest endpoint is unavailable');
+  }
+  const parsed = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, body: parsed && typeof parsed === 'object' ? parsed : {} };
+}
+
 async function probe(args) {
   const config = readConfig();
   const token = typeof config.token === 'string' && config.token.trim() === config.token ? config.token : '';
-  if (!token) throw new Error('No saved Harvest API key; create one at https://tryharvest.ai/agents and import it first');
+  if (!token) throw new Error('No saved Harvest API key; run device-start and device-wait first');
   let mcpUrl = typeof config.api_url === 'string' ? `${config.api_url.replace(/\/+$/, '')}/mcp` : '';
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === '--mcp-url') mcpUrl = requiredValue(args, ++index, '--mcp-url');
