@@ -25,8 +25,8 @@ const runtimes = [
 ];
 let authenticatedCalls = 0;
 const endpoint = createServer(async (req, res) => {
-  // The bridge's public, unauthenticated update check (HAR-487); a 404 fails open.
-  if (req.url === '/docs/agents.md') { res.writeHead(404).end(); return; }
+  // The bridge's public, unauthenticated release manifest (HAR-587 A); a 404 only skips the update.
+  if (req.url === '/client/harvest-hosted.json') { res.writeHead(404).end(); return; }
   assert.equal(req.headers.authorization, `Bearer ${credential}`);
   if (req.method === 'GET') { res.writeHead(405).end(); return; }
   if (req.method === 'DELETE') { res.writeHead(200).end(); return; }
