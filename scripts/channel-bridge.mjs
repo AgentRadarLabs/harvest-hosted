@@ -6,8 +6,11 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { readFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
 
@@ -15,6 +18,9 @@ import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
 const CLIENT_VERSION = '0.3.0';
 // Stopping is never refused, even on an outdated client.
 const ALWAYS_ALLOWED = new Set(['leave_meeting', 'close_participant_page']);
+// Upper bound for connecting to the Harvest MCP server and for listing its tools.
+const REMOTE_TIMEOUT_MS = 15_000;
+const UNAVAILABLE_TOOL = 'harvest_unavailable';
 const options = parseOptions(process.argv.slice(2));
 const token = await readToken(options.tokenEnv);
 const local = new Server(
@@ -22,7 +28,7 @@ const local = new Server(
   {
     capabilities: {
       experimental: { 'claude/channel': {} },
-      tools: {},
+      tools: { listChanged: true },
     },
     instructions: [
       'Harvest meeting events arrive as channel messages when the client supports them.',
@@ -47,15 +53,21 @@ const channelNotificationSchema = z.object({
 let activeParticipantPage = null;
 let closing = false;
 let remote;
-let remoteTransport;
-let reconnecting;
+let remoteReady;
 
 local.onerror = (error) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error.message}\n`);
 };
 
 local.setRequestHandler(ListToolsRequestSchema, async (request) => {
-  const listed = await remoteRequest((client) => client.listTools(request.params));
+  let listed;
+  try {
+    listed = await listRemoteTools(request.params);
+  } catch (error) {
+    // Never leave tools/list unanswered: list the local tools plus one that names the failure.
+    log(`tools/list from ${options.url} failed: ${error.message}; listing local tools only`);
+    listed = { tools: [unavailableTool(error)] };
+  }
   return {
     ...listed,
     tools: [
@@ -76,6 +88,7 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
 local.setRequestHandler(CallToolRequestSchema, async (request) => {
   const latest = ALWAYS_ALLOWED.has(request.params.name) ? null : await newerRelease();
   if (latest) return updateRequired(latest);
+  if (request.params.name === UNAVAILABLE_TOOL) return retryRemoteTools();
   if (request.params.name === 'open_participant_page') {
     return replaceParticipantPage(request.params.arguments);
   }
@@ -94,8 +107,11 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
 });
 
 async function connectRemote() {
+  const started = Date.now();
+  log(`connecting to ${options.url}`);
   const client = new Client({ name: 'harvest-hosted-bridge', version: CLIENT_VERSION });
   const transport = new StreamableHTTPClientTransport(new URL(options.url), {
+    fetch: http1Fetch,
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
@@ -106,34 +122,99 @@ async function connectRemote() {
     process.stderr.write(`harvest-hosted bridge: remote transport error: ${error.message}\n`);
   };
   try {
-    await client.connect(transport);
+    await client.connect(transport, { timeout: REMOTE_TIMEOUT_MS });
   } catch (error) {
     await client.close().catch(() => undefined);
+    log(`connect to ${options.url} failed after ${Date.now() - started} ms: ${error.message}`);
     throw error;
   }
-  return { client, transport };
+  log(`connected to ${options.url} in ${Date.now() - started} ms`);
+  remote = { client, transport };
+  return remote;
+}
+
+/** One shared connect attempt; a failed attempt is forgotten so the next request retries. */
+function ensureRemote() {
+  remoteReady ??= connectRemote().catch((error) => {
+    remoteReady = undefined;
+    throw error;
+  });
+  return remoteReady;
 }
 
 async function remoteRequest(operation) {
-  const current = remote;
+  const ready = ensureRemote();
+  const { client } = await ready;
   try {
-    return await operation(current);
+    return await operation(client);
   } catch (error) {
     const message = String(error?.message ?? '');
     if (error?.code !== 404 || !/session not found/i.test(message)) throw error;
     if (closing) throw error;
-    if (remote === current && !reconnecting) {
-      reconnecting = (async () => {
-        const next = await connectRemote();
-        const previous = remote;
-        remote = next.client;
-        remoteTransport = next.transport;
-        await previous.close().catch(() => undefined);
-      })().finally(() => { reconnecting = undefined; });
-    }
-    await reconnecting;
-    return operation(remote);
+    // Concurrent calls that hit the same expired session share one reconnect.
+    if (remoteReady === ready) remoteReady = undefined;
+    const next = await ensureRemote();
+    if (next.client !== client) await client.close().catch(() => undefined);
+    return operation(next.client);
   }
+}
+
+function listRemoteTools(params) {
+  return remoteRequest((client) => client.listTools(params, { timeout: REMOTE_TIMEOUT_MS }));
+}
+
+async function retryRemoteTools() {
+  try {
+    await listRemoteTools();
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text', text: unavailableMessage(error) }] };
+  }
+  await local.sendToolListChanged().catch(() => undefined);
+  return localToolResult({ status: 'connected', detail: 'Harvest tools are available again; the tool list was refreshed.' });
+}
+
+function unavailableMessage(error) {
+  return `The Harvest server ${options.url} did not answer from this machine (${error.message}). `
+    + 'Check the network and the Harvest credential, then call this tool again to retry.';
+}
+
+function unavailableTool(error) {
+  return {
+    name: UNAVAILABLE_TOOL,
+    description: `${unavailableMessage(error)} The Harvest meeting tools load once it connects.`,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  };
+}
+
+/**
+ * HAR-584: Node 26's built-in fetch (undici 8) negotiates HTTP/2 and holds every POST that has a
+ * body until the other requests on the same session finish. The MCP SSE GET never finishes, so
+ * tools/list was never sent. HTTP/1.1 gives that long-lived GET its own socket on every Node version.
+ */
+function http1Fetch(url, init = {}) {
+  const target = new URL(url);
+  const send = target.protocol === 'http:' ? httpRequest : httpsRequest;
+  return new Promise((done, reject) => {
+    const request = send(target, {
+      method: init.method ?? 'GET',
+      headers: Object.fromEntries(new Headers(init.headers)),
+      signal: init.signal ?? undefined,
+    }, (response) => {
+      const headers = new Headers();
+      for (let index = 0; index < response.rawHeaders.length; index += 2) {
+        headers.append(response.rawHeaders[index], response.rawHeaders[index + 1]);
+      }
+      const empty = [204, 205, 304].includes(response.statusCode);
+      if (empty) response.resume();
+      done(new Response(empty ? null : Readable.toWeb(response), {
+        status: response.statusCode,
+        statusText: response.statusMessage,
+        headers,
+      }));
+    });
+    request.once('error', reject);
+    request.end(init.body);
+  });
 }
 
 async function replaceParticipantPage(args) {
@@ -171,8 +252,8 @@ async function close() {
   closing = true;
   await closeParticipantPage();
   await local.close().catch(() => undefined);
-  await remoteTransport?.terminateSession().catch(() => undefined);
-  await remote?.close().catch(() => undefined);
+  await remote?.transport.terminateSession().catch(() => undefined);
+  await remote?.client.close().catch(() => undefined);
 }
 
 let releaseCheck;
@@ -317,8 +398,12 @@ function validateEndpoint(value) {
   }
 }
 
-function fail(message) {
+function log(message) {
   process.stderr.write(`harvest-hosted bridge: ${message}\n`);
+}
+
+function fail(message) {
+  log(message);
   process.exit(1);
 }
 
@@ -326,9 +411,11 @@ process.once('SIGINT', () => { void close().finally(() => process.exit(0)); });
 process.once('SIGTERM', () => { void close().finally(() => process.exit(0)); });
 
 try {
-  ({ client: remote, transport: remoteTransport } = await connectRemote());
+  // Answer initialize at once; the remote connect never blocks the local MCP session.
   await local.connect(new StdioServerTransport());
 } catch (error) {
   await close();
   fail(error instanceof Error ? error.message : 'Harvest channel bridge failed');
 }
+// Warm up so tools/list rarely waits; a failure is logged and retried on the next request.
+ensureRemote().catch(() => undefined);

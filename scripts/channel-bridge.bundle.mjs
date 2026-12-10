@@ -4717,11 +4717,11 @@ var require_core = __commonJS({
     Ajv2.ValidationError = validation_error_1.default;
     Ajv2.MissingRefError = ref_error_1.default;
     exports.default = Ajv2;
-    function checkOptions(checkOpts, options2, msg, log = "error") {
+    function checkOptions(checkOpts, options2, msg, log2 = "error") {
       for (const key in checkOpts) {
         const opt = key;
         if (opt in options2)
-          this.logger[log](`${msg}: option ${key}. ${checkOpts[opt]}`);
+          this.logger[log2](`${msg}: option ${key}. ${checkOpts[opt]}`);
       }
     }
     function getSchEnv(keyRef) {
@@ -9555,7 +9555,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var tls = __require("tls");
     var { randomBytes, createHash } = __require("crypto");
-    var { Duplex, Readable } = __require("stream");
+    var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
     var Receiver2 = require_receiver();
@@ -31074,8 +31074,11 @@ var StdioServerTransport = class {
 
 // scripts/channel-bridge.mjs
 import { readFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { Readable } from "node:stream";
 
 // node_modules/ws/wrapper.mjs
 var import_stream2 = __toESM(require_stream(), 1);
@@ -31320,6 +31323,8 @@ function validateRegistration(value) {
 // scripts/channel-bridge.mjs
 var CLIENT_VERSION = "0.3.0";
 var ALWAYS_ALLOWED = /* @__PURE__ */ new Set(["leave_meeting", "close_participant_page"]);
+var REMOTE_TIMEOUT_MS = 15e3;
+var UNAVAILABLE_TOOL = "harvest_unavailable";
 var options = parseOptions(process.argv.slice(2));
 var token = await readToken(options.tokenEnv);
 var local = new Server(
@@ -31327,7 +31332,7 @@ var local = new Server(
   {
     capabilities: {
       experimental: { "claude/channel": {} },
-      tools: {}
+      tools: { listChanged: true }
     },
     instructions: [
       "Harvest meeting events arrive as channel messages when the client supports them.",
@@ -31351,14 +31356,19 @@ var channelNotificationSchema = external_exports.object({
 var activeParticipantPage = null;
 var closing = false;
 var remote;
-var remoteTransport;
-var reconnecting;
+var remoteReady;
 local.onerror = (error51) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error51.message}
 `);
 };
 local.setRequestHandler(ListToolsRequestSchema, async (request) => {
-  const listed = await remoteRequest((client) => client.listTools(request.params));
+  let listed;
+  try {
+    listed = await listRemoteTools(request.params);
+  } catch (error51) {
+    log(`tools/list from ${options.url} failed: ${error51.message}; listing local tools only`);
+    listed = { tools: [unavailableTool(error51)] };
+  }
   return {
     ...listed,
     tools: [
@@ -31377,6 +31387,7 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
 local.setRequestHandler(CallToolRequestSchema, async (request) => {
   const latest = ALWAYS_ALLOWED.has(request.params.name) ? null : await newerRelease();
   if (latest) return updateRequired(latest);
+  if (request.params.name === UNAVAILABLE_TOOL) return retryRemoteTools();
   if (request.params.name === "open_participant_page") {
     return replaceParticipantPage(request.params.arguments);
   }
@@ -31393,8 +31404,11 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
   return result;
 });
 async function connectRemote() {
+  const started = Date.now();
+  log(`connecting to ${options.url}`);
   const client = new Client({ name: "harvest-hosted-bridge", version: CLIENT_VERSION });
   const transport = new StreamableHTTPClientTransport(new URL(options.url), {
+    fetch: http1Fetch,
     requestInit: { headers: { Authorization: `Bearer ${token}` } }
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
@@ -31406,35 +31420,84 @@ async function connectRemote() {
 `);
   };
   try {
-    await client.connect(transport);
+    await client.connect(transport, { timeout: REMOTE_TIMEOUT_MS });
   } catch (error51) {
     await client.close().catch(() => void 0);
+    log(`connect to ${options.url} failed after ${Date.now() - started} ms: ${error51.message}`);
     throw error51;
   }
-  return { client, transport };
+  log(`connected to ${options.url} in ${Date.now() - started} ms`);
+  remote = { client, transport };
+  return remote;
+}
+function ensureRemote() {
+  remoteReady ??= connectRemote().catch((error51) => {
+    remoteReady = void 0;
+    throw error51;
+  });
+  return remoteReady;
 }
 async function remoteRequest(operation) {
-  const current = remote;
+  const ready = ensureRemote();
+  const { client } = await ready;
   try {
-    return await operation(current);
+    return await operation(client);
   } catch (error51) {
     const message = String(error51?.message ?? "");
     if (error51?.code !== 404 || !/session not found/i.test(message)) throw error51;
     if (closing) throw error51;
-    if (remote === current && !reconnecting) {
-      reconnecting = (async () => {
-        const next = await connectRemote();
-        const previous = remote;
-        remote = next.client;
-        remoteTransport = next.transport;
-        await previous.close().catch(() => void 0);
-      })().finally(() => {
-        reconnecting = void 0;
-      });
-    }
-    await reconnecting;
-    return operation(remote);
+    if (remoteReady === ready) remoteReady = void 0;
+    const next = await ensureRemote();
+    if (next.client !== client) await client.close().catch(() => void 0);
+    return operation(next.client);
   }
+}
+function listRemoteTools(params) {
+  return remoteRequest((client) => client.listTools(params, { timeout: REMOTE_TIMEOUT_MS }));
+}
+async function retryRemoteTools() {
+  try {
+    await listRemoteTools();
+  } catch (error51) {
+    return { isError: true, content: [{ type: "text", text: unavailableMessage(error51) }] };
+  }
+  await local.sendToolListChanged().catch(() => void 0);
+  return localToolResult({ status: "connected", detail: "Harvest tools are available again; the tool list was refreshed." });
+}
+function unavailableMessage(error51) {
+  return `The Harvest server ${options.url} did not answer from this machine (${error51.message}). Check the network and the Harvest credential, then call this tool again to retry.`;
+}
+function unavailableTool(error51) {
+  return {
+    name: UNAVAILABLE_TOOL,
+    description: `${unavailableMessage(error51)} The Harvest meeting tools load once it connects.`,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }
+  };
+}
+function http1Fetch(url2, init = {}) {
+  const target = new URL(url2);
+  const send = target.protocol === "http:" ? httpRequest : httpsRequest;
+  return new Promise((done, reject) => {
+    const request = send(target, {
+      method: init.method ?? "GET",
+      headers: Object.fromEntries(new Headers(init.headers)),
+      signal: init.signal ?? void 0
+    }, (response) => {
+      const headers = new Headers();
+      for (let index = 0; index < response.rawHeaders.length; index += 2) {
+        headers.append(response.rawHeaders[index], response.rawHeaders[index + 1]);
+      }
+      const empty = [204, 205, 304].includes(response.statusCode);
+      if (empty) response.resume();
+      done(new Response(empty ? null : Readable.toWeb(response), {
+        status: response.statusCode,
+        statusText: response.statusMessage,
+        headers
+      }));
+    });
+    request.once("error", reject);
+    request.end(init.body);
+  });
 }
 async function replaceParticipantPage(args) {
   const port = Number(args?.port);
@@ -31469,8 +31532,8 @@ async function close() {
   closing = true;
   await closeParticipantPage();
   await local.close().catch(() => void 0);
-  await remoteTransport?.terminateSession().catch(() => void 0);
-  await remote?.close().catch(() => void 0);
+  await remote?.transport.terminateSession().catch(() => void 0);
+  await remote?.client.close().catch(() => void 0);
 }
 var releaseCheck;
 function newerRelease() {
@@ -31601,9 +31664,12 @@ function validateEndpoint(value) {
     fail("Harvest MCP URL must use HTTPS, except loopback tests");
   }
 }
-function fail(message) {
+function log(message) {
   process.stderr.write(`harvest-hosted bridge: ${message}
 `);
+}
+function fail(message) {
+  log(message);
   process.exit(1);
 }
 process.once("SIGINT", () => {
@@ -31613,9 +31679,9 @@ process.once("SIGTERM", () => {
   void close().finally(() => process.exit(0));
 });
 try {
-  ({ client: remote, transport: remoteTransport } = await connectRemote());
   await local.connect(new StdioServerTransport());
 } catch (error51) {
   await close();
   fail(error51 instanceof Error ? error51.message : "Harvest channel bridge failed");
 }
+ensureRemote().catch(() => void 0);
