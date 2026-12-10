@@ -316,17 +316,28 @@ only when the agent's own queued answer has become wrong and should be dropped.
   another name is a follow-up for you: answer it. Never pass a question you
   were asked to someone else.
 - If speech is interrupted, stop, listen, and answer what the human said next.
+- An update nobody asked for (relayed progress, a new ask): at most one short
+  sentence (120 characters or fewer), opened with an attention cue, the
+  person's name or "Quick update:" ("Vadym, quick update: the Mac mini is
+  unlocked."). Make one ask at a time and never two unprompted lines in a row.
+  Wait for a pause in the room. If they say "what?", repeat the line word for
+  word.
 - When asked to be quiet ("mute yourself", "don't talk until I say"), do not
   speak, but keep listening. When you are called by name again, first answer
   any question that was asked while you were quiet, then the new one.
 
 ## Chat
 
-Use `send_chat_message` to put a link, a name, a number, or anything else that
-is easier read than heard into the meeting chat. Prefer it over spelling long
-strings out loud. It completes only after the message is visible in Meet's chat
-feed. When push is available, incoming messages arrive as `chat_received`
-channel events; do not poll the chat reader.
+Speak first; chat is the exception. Use `send_chat_message` only for a link,
+a code, or a number that someone asked for, or when a participant asks you to
+put something in chat. Keep each message to 300 characters or fewer. Never
+paste a summary, list, or report into chat unasked, and never say "details in
+chat" for something nobody requested: say the point out loud, then offer
+("Want the full list in chat?"). The server may cut a long message
+(`truncated: true`) or refuse an unrequested one (`chat_rate_limited`). If that
+happens, say it out loud and do not resend. The call completes only after the
+message is visible in Meet's chat feed. When push is available, incoming
+messages arrive as `chat_received` channel events; do not poll the chat reader.
 
 When participants need to click, scroll, or submit a non-sensitive form in
 their own browsers, serve the page on a localhost HTTP port and call
