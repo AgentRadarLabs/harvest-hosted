@@ -2987,7 +2987,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve2.call(this, root, ref);
+      let _sch = resolve3.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
@@ -3014,7 +3014,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve2(root, ref) {
+    function resolve3(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -3844,7 +3844,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve2(baseURI, relativeURI, options2) {
+    function resolve3(baseURI, relativeURI, options2) {
       const schemelessOptions = options2 ? Object.assign({ scheme: "null" }, options2) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -4213,7 +4213,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve: resolve2,
+      resolve: resolve3,
       resolveComponent,
       equal,
       serialize,
@@ -9554,7 +9554,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net = __require("net");
     var tls = __require("tls");
-    var { randomBytes, createHash } = __require("crypto");
+    var { randomBytes, createHash: createHash2 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -10222,7 +10222,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        const digest = createHash2("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -10591,7 +10591,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash } = __require("crypto");
+    var { createHash: createHash2 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -10898,7 +10898,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        const digest = createHash2("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -27614,7 +27614,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve2) => setTimeout(resolve2, pollInterval));
+        await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
         options2?.signal?.throwIfAborted();
       }
     } catch (error51) {
@@ -27631,7 +27631,7 @@ var Protocol = class {
    */
   request(request, resultSchema, options2) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options2 ?? {};
-    return new Promise((resolve2, reject) => {
+    return new Promise((resolve3, reject) => {
       const earlyReject = (error51) => {
         reject(error51);
       };
@@ -27709,7 +27709,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve2(parseResult.data);
+            resolve3(parseResult.data);
           }
         } catch (error51) {
           reject(error51);
@@ -27970,12 +27970,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve2, reject) => {
+    return new Promise((resolve3, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve2, interval);
+      const timeoutId = setTimeout(resolve3, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -31061,12 +31061,12 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message) {
-    return new Promise((resolve2) => {
+    return new Promise((resolve3) => {
       const json2 = serializeMessage(message);
       if (this._stdout.write(json2)) {
-        resolve2();
+        resolve3();
       } else {
-        this._stdout.once("drain", resolve2);
+        this._stdout.once("drain", resolve3);
       }
     });
   }
@@ -31076,9 +31076,10 @@ var StdioServerTransport = class {
 import { readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { homedir as homedir2 } from "node:os";
+import { resolve as resolve2 } from "node:path";
 import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 
 // node_modules/ws/wrapper.mjs
 var import_stream2 = __toESM(require_stream(), 1);
@@ -31320,6 +31321,70 @@ function validateRegistration(value) {
   }
 }
 
+// scripts/self-update.mjs
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { gunzipSync } from "node:zlib";
+function versionBelow(version2, required2) {
+  const have = version2.split(".").map(Number);
+  const need = required2.split(".").map(Number);
+  const index = need.findIndex((part, i) => (have[i] ?? 0) !== part);
+  return index >= 0 && (have[index] ?? 0) < need[index];
+}
+function installedRuntime(bridgePath, env = process.env) {
+  const directory = dirname(resolve(bridgePath));
+  const homes = {
+    "claude-code": resolve(env.CLAUDE_CONFIG_DIR || resolve(homedir(), ".claude"), "skills", "harvest"),
+    codex: resolve(env.CODEX_HOME || resolve(homedir(), ".codex"), "skills", "harvest")
+  };
+  return Object.keys(homes).find((runtime) => homes[runtime] === directory) ?? null;
+}
+async function fetchRelease(url2, fetchImpl) {
+  const response = await fetchImpl(url2, { signal: AbortSignal.timeout(1e4) });
+  if (!response.ok) throw new Error(`release manifest HTTP ${response.status}`);
+  const release2 = await response.json();
+  const semver = /^\d+\.\d+\.\d+$/;
+  if (!semver.test(release2?.version) || !/^[0-9a-f]{64}$/.test(release2.sha256) || typeof release2.tarball !== "string" || release2.minimum !== void 0 && !semver.test(release2.minimum)) {
+    throw new Error("release manifest is invalid");
+  }
+  return release2;
+}
+async function installRelease(release2, runtime, fetchImpl) {
+  const response = await fetchImpl(release2.tarball, { signal: AbortSignal.timeout(12e4) });
+  if (!response.ok) throw new Error(`tarball HTTP ${response.status}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const actual = createHash("sha256").update(bytes).digest("hex");
+  if (actual !== release2.sha256) throw new Error(`tarball sha256 ${actual} does not match the published ${release2.sha256}`);
+  const root = mkdtempSync(resolve(tmpdir(), "harvest-update-"));
+  try {
+    extractTar(gunzipSync(bytes), root);
+    const installer = resolve(root, "package", "scripts", "install.mjs");
+    await promisify(execFile)(process.execPath, [installer, "--runtime", runtime, "--upgrade"], { timeout: 12e4 });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+function extractTar(tar, root) {
+  const text = (start, end) => tar.toString("utf8", start, end).replace(/\0[\s\S]*$/, "");
+  for (let offset = 0; offset + 512 <= tar.length; ) {
+    const name = text(offset, offset + 100);
+    if (!name) break;
+    const prefix = text(offset + 345, offset + 500);
+    const size = parseInt(text(offset + 124, offset + 136).trim() || "0", 8);
+    const path = resolve(root, prefix ? `${prefix}/${name}` : name);
+    if (!path.startsWith(root + sep)) throw new Error(`unsafe path in tarball: ${name}`);
+    if (tar[offset + 156] === 48 || tar[offset + 156] === 0) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, tar.subarray(offset + 512, offset + 512 + size));
+    }
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+}
+
 // scripts/channel-bridge.mjs
 var CLIENT_VERSION = "0.3.0";
 var ALWAYS_ALLOWED = /* @__PURE__ */ new Set(["leave_meeting", "close_participant_page"]);
@@ -31354,6 +31419,10 @@ var channelNotificationSchema = external_exports.object({
   })
 });
 var activeParticipantPage = null;
+var inMeeting = false;
+var release = null;
+var updating;
+var updated = false;
 var closing = false;
 var remote;
 var remoteReady;
@@ -31385,8 +31454,7 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
   };
 });
 local.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const latest = ALWAYS_ALLOWED.has(request.params.name) ? null : await newerRelease();
-  if (latest) return updateRequired(latest);
+  if (!inMeeting && !ALWAYS_ALLOWED.has(request.params.name) && release?.minimum && versionBelow(CLIENT_VERSION, release.minimum)) return unsafeClient(release);
   if (request.params.name === UNAVAILABLE_TOOL) return retryRemoteTools();
   if (request.params.name === "open_participant_page") {
     return replaceParticipantPage(request.params.arguments);
@@ -31399,8 +31467,12 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
     result = await remoteRequest((client) => client.callTool(request.params));
   } finally {
-    if (request.params.name === "leave_meeting") await closeParticipantPage();
+    if (request.params.name === "leave_meeting") {
+      await closeParticipantPage();
+      meetingEnded();
+    }
   }
+  if (request.params.name === "join_meeting" && !result?.isError) inMeeting = true;
   return result;
 });
 async function connectRemote() {
@@ -31413,7 +31485,10 @@ async function connectRemote() {
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
     await local.notification(notification);
-    if (notification.params.meta?.event === "meeting_disconnected") await closeParticipantPage();
+    if (notification.params.meta?.event === "meeting_disconnected") {
+      await closeParticipantPage();
+      meetingEnded();
+    }
   });
   client.onerror = (error51) => {
     process.stderr.write(`harvest-hosted bridge: remote transport error: ${error51.message}
@@ -31535,27 +31610,41 @@ async function close() {
   await remote?.transport.terminateSession().catch(() => void 0);
   await remote?.client.close().catch(() => void 0);
 }
-var releaseCheck;
-function newerRelease() {
-  releaseCheck ??= (async () => {
-    try {
-      const response = await fetch(new URL("/docs/agents.md", options.url), { signal: AbortSignal.timeout(5e3) });
-      const latest = /client-harvest-hosted-(\d+)\.(\d+)\.(\d+)\.tgz/.exec(await response.text());
-      if (!latest) return null;
-      const current = CLIENT_VERSION.split(".").map(Number);
-      const index = [1, 2, 3].find((part) => Number(latest[part]) !== current[part - 1]);
-      return index && Number(latest[index]) > current[index - 1] ? latest.slice(1).join(".") : null;
-    } catch {
-      return null;
-    }
-  })();
-  return releaseCheck;
+function meetingEnded() {
+  inMeeting = false;
+  updateBetweenCalls();
 }
-function updateRequired(latest) {
-  const tarball = new URL(`/client-harvest-hosted-${latest}.tgz`, options.url).href;
+function updateBetweenCalls() {
+  if (inMeeting || updated || updating) return;
+  updating = (async () => {
+    try {
+      release = await fetchRelease(new URL("/client/harvest-hosted.json", options.url), http1Fetch);
+    } catch (error51) {
+      log(`release check failed: ${error51.message}`);
+      return;
+    }
+    if (!versionBelow(CLIENT_VERSION, release.version) || inMeeting) return;
+    const runtime = installedRuntime(fileURLToPath(import.meta.url));
+    if (!runtime) {
+      log(`Harvest ${release.version} is available; this copy is not an installed skill, so it does not update itself`);
+      return;
+    }
+    log(`updating Harvest ${CLIENT_VERSION} to ${release.version} for ${runtime}`);
+    try {
+      await installRelease(release, runtime, http1Fetch);
+      updated = true;
+      log(`installed Harvest ${release.version}; it loads at the next session start`);
+    } catch (error51) {
+      log(`update to ${release.version} failed: ${error51.message}`);
+    }
+  })().finally(() => {
+    updating = void 0;
+  });
+}
+function unsafeClient(latest) {
   return {
     isError: true,
-    content: [{ type: "text", text: `Harvest client ${CLIENT_VERSION} is outdated; ${latest} is current. Meeting calls are refused until you update. Run \`npx --yes ${tarball} --runtime claude-code --upgrade\` (Codex: --runtime codex), then restart this agent runtime and read the updated Harvest SKILL.md.` }]
+    content: [{ type: "text", text: `Harvest client ${CLIENT_VERSION} is below the minimum safe version ${latest.minimum}, so meeting calls are refused. It updates itself to ${latest.version} between calls: restart this agent runtime, then read the updated Harvest SKILL.md. If that does not help, run \`npx --yes ${latest.tarball} --runtime claude-code --upgrade\` (Codex: --runtime codex).` }]
   };
 }
 function participantPageTool(name, description) {
@@ -31644,7 +31733,7 @@ async function rejectMissingCredential() {
   });
 }
 function readSavedToken() {
-  const path = process.env.HARVEST_CONFIG_PATH || resolve(homedir(), ".harvest-hosted", "config.json");
+  const path = process.env.HARVEST_CONFIG_PATH || resolve2(homedir2(), ".harvest-hosted", "config.json");
   try {
     const config2 = JSON.parse(readFileSync(path, "utf8"));
     return typeof config2.token === "string" ? config2.token : "";
@@ -31685,3 +31774,4 @@ try {
   fail(error51 instanceof Error ? error51.message : "Harvest channel bridge failed");
 }
 ensureRemote().catch(() => void 0);
+updateBetweenCalls();

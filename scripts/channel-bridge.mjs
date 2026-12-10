@@ -11,8 +11,10 @@ import { request as httpsRequest } from 'node:https';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
+import { fetchRelease, installRelease, installedRuntime, versionBelow } from './self-update.mjs';
 
 // Must equal package.json "version"; verify-update-gate.mjs fails otherwise.
 const CLIENT_VERSION = '0.3.0';
@@ -51,6 +53,11 @@ const channelNotificationSchema = z.object({
 });
 
 let activeParticipantPage = null;
+// HAR-587 A: set by a join, cleared by leave or disconnect. Nothing updates or is refused while it is set.
+let inMeeting = false;
+let release = null;
+let updating;
+let updated = false;
 let closing = false;
 let remote;
 let remoteReady;
@@ -86,8 +93,9 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
 });
 
 local.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const latest = ALWAYS_ALLOWED.has(request.params.name) ? null : await newerRelease();
-  if (latest) return updateRequired(latest);
+  // Only a client below the published minimum safe version is refused, and never during a meeting.
+  if (!inMeeting && !ALWAYS_ALLOWED.has(request.params.name) && release?.minimum
+    && versionBelow(CLIENT_VERSION, release.minimum)) return unsafeClient(release);
   if (request.params.name === UNAVAILABLE_TOOL) return retryRemoteTools();
   if (request.params.name === 'open_participant_page') {
     return replaceParticipantPage(request.params.arguments);
@@ -101,8 +109,12 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
     result = await remoteRequest((client) => client.callTool(request.params));
   } finally {
-    if (request.params.name === 'leave_meeting') await closeParticipantPage();
+    if (request.params.name === 'leave_meeting') {
+      await closeParticipantPage();
+      meetingEnded();
+    }
   }
+  if (request.params.name === 'join_meeting' && !result?.isError) inMeeting = true;
   return result;
 });
 
@@ -116,7 +128,10 @@ async function connectRemote() {
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
     await local.notification(notification);
-    if (notification.params.meta?.event === 'meeting_disconnected') await closeParticipantPage();
+    if (notification.params.meta?.event === 'meeting_disconnected') {
+      await closeParticipantPage();
+      meetingEnded();
+    }
   });
   client.onerror = (error) => {
     process.stderr.write(`harvest-hosted bridge: remote transport error: ${error.message}\n`);
@@ -256,36 +271,48 @@ async function close() {
   await remote?.client.close().catch(() => undefined);
 }
 
-let releaseCheck;
-/**
- * HAR-487: the newer released version, or null. /docs/agents.md on the Harvest origin pins the current
- * client tarball. Checked once per bridge process, so a release mid-meeting never cuts off a live call.
- */
-function newerRelease() {
-  releaseCheck ??= (async () => {
-    try {
-      const response = await fetch(new URL('/docs/agents.md', options.url), { signal: AbortSignal.timeout(5_000) });
-      const latest = /client-harvest-hosted-(\d+)\.(\d+)\.(\d+)\.tgz/.exec(await response.text());
-      if (!latest) return null;
-      const current = CLIENT_VERSION.split('.').map(Number);
-      const index = [1, 2, 3].find((part) => Number(latest[part]) !== current[part - 1]);
-      return index && Number(latest[index]) > current[index - 1] ? latest.slice(1).join('.') : null;
-    } catch {
-      // Fail open: when the version check itself is unreachable (offline, DNS, timeout), meetings still work.
-      return null;
-    }
-  })();
-  return releaseCheck;
+function meetingEnded() {
+  inMeeting = false;
+  updateBetweenCalls();
 }
 
-function updateRequired(latest) {
-  const tarball = new URL(`/client-harvest-hosted-${latest}.tgz`, options.url).href;
+/**
+ * HAR-587 A: at startup and after each meeting, read the published release from the Harvest origin and install a
+ * newer one by itself. The running bridge keeps its code, so the update loads at the next session start.
+ */
+function updateBetweenCalls() {
+  if (inMeeting || updated || updating) return;
+  updating = (async () => {
+    try {
+      release = await fetchRelease(new URL('/client/harvest-hosted.json', options.url), http1Fetch);
+    } catch (error) {
+      log(`release check failed: ${error.message}`);
+      return;
+    }
+    if (!versionBelow(CLIENT_VERSION, release.version) || inMeeting) return;
+    const runtime = installedRuntime(fileURLToPath(import.meta.url));
+    if (!runtime) {
+      log(`Harvest ${release.version} is available; this copy is not an installed skill, so it does not update itself`);
+      return;
+    }
+    log(`updating Harvest ${CLIENT_VERSION} to ${release.version} for ${runtime}`);
+    try {
+      await installRelease(release, runtime, http1Fetch);
+      updated = true;
+      log(`installed Harvest ${release.version}; it loads at the next session start`);
+    } catch (error) {
+      log(`update to ${release.version} failed: ${error.message}`);
+    }
+  })().finally(() => { updating = undefined; });
+}
+
+function unsafeClient(latest) {
   return {
     isError: true,
-    content: [{ type: 'text', text: `Harvest client ${CLIENT_VERSION} is outdated; ${latest} is current. `
-      + 'Meeting calls are refused until you update. Run '
-      + `\`npx --yes ${tarball} --runtime claude-code --upgrade\` (Codex: --runtime codex), `
-      + 'then restart this agent runtime and read the updated Harvest SKILL.md.' }],
+    content: [{ type: 'text', text: `Harvest client ${CLIENT_VERSION} is below the minimum safe version ${latest.minimum}, `
+      + `so meeting calls are refused. It updates itself to ${latest.version} between calls: restart this agent runtime, `
+      + 'then read the updated Harvest SKILL.md. If that does not help, run '
+      + `\`npx --yes ${latest.tarball} --runtime claude-code --upgrade\` (Codex: --runtime codex).` }],
   };
 }
 
@@ -419,3 +446,4 @@ try {
 }
 // Warm up so tools/list rarely waits; a failure is logged and retried on the next request.
 ensureRemote().catch(() => undefined);
+updateBetweenCalls();
