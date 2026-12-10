@@ -24,6 +24,8 @@ const allowedTopLevel = new Set([
   // ever reaches npm.
   'evidence', 'docs',
   'node_modules', 'package-lock.json', 'package.json',
+  // Hosted release records (scripts/release-hosted.mjs) and its local output.
+  'releases.json', 'dist',
 ]);
 const secretPatterns = [
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
@@ -53,8 +55,10 @@ const license = readFileSync(resolve(root, 'LICENSE'), 'utf8');
 const registrationHelper = readFileSync(resolve(root, 'scripts', 'register.mjs'), 'utf8');
 const mcpHeadersHelper = readFileSync(resolve(root, 'scripts', 'mcp-headers.mjs'), 'utf8');
 const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
-// The hosted installer tarball is released separately from the npm package.
-const pinnedInstall = 'npx --yes https://tryharvest.ai/client-harvest-hosted-0.2.8.tgz --runtime claude-code';
+// The hosted installer tarball is released separately from the npm package; README pins the latest release.
+const latestRelease = Object.keys(JSON.parse(readFileSync(resolve(root, 'releases.json'), 'utf8')).releases)
+  .sort((a, b) => a.split('.').map(Number).reduce((order, part, i) => order || part - Number(b.split('.')[i]), 0)).at(-1);
+const pinnedInstall = `npx --yes https://tryharvest.ai/client/harvest-hosted-${latestRelease}.tgz --runtime claude-code`;
 if (!readme.includes(pinnedInstall)) failures.push('README canonical pinned hosted install missing');
 if (/git clone\s+--depth\s+1\s+https:\/\/github\.com\/AgentRadarLabs\/harvest-hosted\.git/i.test(readme)) {
   failures.push('README still promotes clone-first installation');
@@ -65,7 +69,8 @@ if (/github\.com\/f1scord\/harvest-hosted/i.test(`${readme}\n${packageJson.repos
 if (!/^---\r?\nname: harvest\r?\n/.test(skill)) failures.push('SKILL.md frontmatter invalid');
 for (const [name, source] of [['README.md', readme], ['SKILL.md', skill], ['scripts/register.mjs', registrationHelper]]) {
   if (!source.includes('https://tryharvest.ai')) failures.push(`${name} first-party production URL missing`);
-  if (/sslip\.io|84\.32\.83\.100|gateway\.tryharvest\.ai|mcp\.tryharvest\.ai/.test(source)) {
+  // gateway.tryharvest.ai is the official API host again (HAR-457; the skill's /v1/profile and /v1/voices).
+  if (/sslip\.io|84\.32\.83\.100|mcp\.tryharvest\.ai/.test(source)) {
     failures.push(`${name} contains a legacy or wildcard-IP endpoint`);
   }
 }
