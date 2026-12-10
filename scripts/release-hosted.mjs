@@ -10,7 +10,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { buildBridge } from './build-channel-bridge.mjs';
@@ -27,20 +27,23 @@ if (releases.releases[version]) fail(`${version} is already released`);
 const tarballUrl = `https://tryharvest.ai/client/harvest-hosted-${version}.tgz`;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+const pkg = JSON.parse(git('show', 'HEAD:package.json'));
 const stage = mkdtempSync(resolve(tmpdir(), 'harvest-release-'));
 try {
   const staged = resolve(stage, 'package');
+  // From the commit, not the working tree, so line endings and stray edits never reach a release.
+  const tracked = (file) => execFileSync('git', ['show', `HEAD:${file}`], { cwd: root });
   for (const file of [...pkg.files, 'package.json']) {
     mkdirSync(dirname(resolve(staged, file)), { recursive: true });
-    copyFileSync(resolve(root, file), resolve(staged, file));
+    writeFileSync(resolve(staged, file), tracked(file));
   }
   const edit = (file, change) => writeFileSync(resolve(staged, file), change(readFileSync(resolve(staged, file), 'utf8')));
   edit('package.json', (text) => text.replace(/"version": "[^"]+"/, `"version": "${version}"`));
   edit('plugin.json', (text) => text.replace(/"version": "[^"]+"/, `"version": "${version}"`));
   edit('README.md', pinReadme);
   edit('skills/harvest/SKILL.md', (text) => text.replaceAll(/harvest-hosted\/\d+\.\d+\.\d+/g, `harvest-hosted/${version}`));
-  await buildBridge({ version, outfile: resolve(staged, 'scripts', 'channel-bridge.bundle.mjs') });
+  await buildBridge({ version, outfile: resolve(staged, 'scripts', 'channel-bridge.bundle.mjs'),
+    readSource: (file) => tracked(file).toString('utf8') });
 
   mkdirSync(out, { recursive: true });
   const packed = execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', out, staged],
