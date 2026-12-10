@@ -119,6 +119,27 @@ own before a join.
    only the chosen fields. If the user does not mind, save your first look.
 6. Confirm in one line, and say they can change it any time by asking you.
 
+## Run the call from a lean session
+
+Every reply re-reads your whole context before it can speak, so a session that
+carries a long history answers slowly. Join from a fresh session that holds
+only this skill and a short brief, never from a fork, `--resume`, `--continue`
+or a session that has already done long work.
+
+- If you are that long main session, do not join yourself. Write a brief of at
+  most 300 words to `~/.harvest-hosted/voice-brief.md`: who the owner is and
+  what they want from this call, who is likely in it, open tasks and their
+  state, decisions already made, and what not to propose. Then ask the user to
+  start the voice session in a new terminal, and stay available for handoffs:
+  `claude --dangerously-load-development-channels server:harvest-hosted --effort low --append-system-prompt-file ~/.harvest-hosted/voice-brief.md "Join <meet url>"`
+  (`harvest-hosted claude --voice "Join <meet url>"` does the same and refuses
+  resumed history).
+- In the voice session, hand any work that needs more than one quick tool call
+  to the main session with `SendMessage` (find it with `ListAgents`) when those
+  tools exist; otherwise run `claude -p "<task and the context it needs>"` as a
+  background command. Never wait for it inside a turn: keep listening, and say
+  the result in one short line when it arrives.
+
 ## Meeting lifecycle
 
 1. Call `join_meeting` with the supplied URL, chosen session, and `async=true`.
@@ -168,8 +189,10 @@ finalization; it is preliminary and must not be answered directly. Begin
 reasoning, then call `next_utterance` exactly once with the partial event's
 `cursor` and wait for the confirmed final before calling `speak`.
 
-Final events carry one JSON-encoded transcript line in `content`, plus
-`meta.is_self`, `meta.seq`, and `meta.session_id`. When channel events are
+Final events carry one JSON-encoded transcript line in `content` (`speaker`,
+`text`, `segment_id`, `seq`), plus `meta.is_self`, `meta.seq`, and
+`meta.session_id`. Events that need no reply (active-speaker changes, a line of
+yours that played to the end) are not pushed, so every wake is worth reading. When channel events are
 arriving, do not run a continuous `next_utterance` polling loop. Stay idle
 between events; the single blocking call after a partial is part of that pushed
 turn and prevents a final that lands during reasoning from being lost.
@@ -267,15 +290,20 @@ Rules that matter more than anything else in this file:
 Latency is the product. A correct answer fifteen seconds late is experienced as
 a broken bot.
 
-- The first reply must be **one short sentence**, sent as soon as the human's
-  line is read — aim for under two seconds.
-- **One `speak` per turn.** A second call queues behind the first, and every
-  later reply arrives further and further late. Two speaks per turn is how a
-  600 ms answer becomes a 3 second one.
+- **Reply first.** When a line addresses you, your first tool call in that turn
+  is `speak`, before any thinking out loud, lookup or other tool. If you can
+  answer in one short sentence, that is the whole reply. If the answer needs a
+  tool, a file, or the main session, first `speak` at most 8 words with
+  `await_playback: false` ("Checking the deploy now."), then do the work, then
+  give the answer in one more `speak`.
+- **One answer `speak` per turn.** Never send two answer lines back to back: a
+  second call queues behind the first, and every later reply arrives further
+  and further late. The short reply-first line above is the only exception.
 - **Pass `await_playback: false` when you want to keep listening while you talk.**
-  The early receipt may say `started` or only `accepted`; neither proves that
-  playback completed. Match its `say_id` to the later `speech_terminal` event
-  before claiming the reply was heard. Go straight back to the reader.
+  The early receipt may say `started` or only `accepted`. A line that played to
+  the end sends no further event; a line that was cut off or failed arrives as
+  `speech_terminal` with that `say_id` and a non-completed status, or as
+  `speech.interrupted`. Go straight back to the reader.
 - **Never narrate a tool call.** Do not say "Hand's up", "Lowered", or "Sent it
   to the chat" — raising a hand and posting in chat are already visible to
   everyone in the meeting, and the commentary costs a whole speaking turn.

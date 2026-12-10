@@ -15,17 +15,34 @@
 // so a token can never appear in a process listing.
 
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 
 const CHANNEL_SCOPE = 'server:harvest-hosted';
 const CHANNEL_FLAG = '--dangerously-load-development-channels';
 
-export function buildClaudeArgs(userArgs) {
+// HAR-594: every reply re-reads the whole context; a meeting run from a fork of a long main session took 4.5 s (p50) to
+// decide each reply. `--voice` starts a lean session instead: fresh, low effort, plus the brief the main session wrote,
+// and it refuses the flags that would carry the old history back in.
+const HISTORY_FLAGS = new Set(['--resume', '-r', '--continue', '-c', '--fork-session']);
+
+export function buildClaudeArgs(userArgs, briefPath = resolve(homedir(), '.harvest-hosted', 'voice-brief.md')) {
   // The flag goes first so a user argument can never end up as its value, and it is not repeated if
   // the caller already passed it themselves.
   const alreadyScoped = userArgs.some(
     (arg, index) => arg === CHANNEL_FLAG && userArgs[index + 1] === CHANNEL_SCOPE,
   );
-  return alreadyScoped ? [...userArgs] : [CHANNEL_FLAG, CHANNEL_SCOPE, ...userArgs];
+  let args = alreadyScoped ? [...userArgs] : [CHANNEL_FLAG, CHANNEL_SCOPE, ...userArgs];
+  if (!userArgs.includes('--voice')) return args;
+  const history = userArgs.find((arg) => HISTORY_FLAGS.has(arg));
+  if (history) throw new Error(`--voice starts a fresh session; ${history} would carry the old history into every reply`);
+  args = args.filter((arg) => arg !== '--voice');
+  const voice = [
+    ...(userArgs.includes('--effort') ? [] : ['--effort', 'low']),
+    ...(existsSync(briefPath) ? ['--append-system-prompt-file', briefPath] : []),
+  ];
+  return [...args.slice(0, 2), ...voice, ...args.slice(2)];
 }
 
 export function claudeCommand(platform = process.platform) {
@@ -34,7 +51,13 @@ export function claudeCommand(platform = process.platform) {
 
 export function runClaude(userArgs, options = {}) {
   const command = claudeCommand();
-  const args = buildClaudeArgs(userArgs);
+  let args;
+  try {
+    args = buildClaudeArgs(userArgs);
+  } catch (error) {
+    console.error(`harvest-hosted: ${error.message}`);
+    process.exit(2);
+  }
   const child = spawn(command, args, {
     // No cwd override: the point is that Claude opens the directory the user is standing in.
     stdio: 'inherit',

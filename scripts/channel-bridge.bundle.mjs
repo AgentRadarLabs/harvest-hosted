@@ -31081,6 +31081,25 @@ import { resolve as resolve2 } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
+// scripts/channel-events.mjs
+var FINAL_FIELDS = ["speaker", "text", "segment_id", "seq", "addressed", "overlaps_bot_speech"];
+function compactChannelEvent(params) {
+  const meta3 = params.meta ?? {};
+  if (meta3.event === "active_speaker") return null;
+  if (meta3.event === "speech_terminal" && meta3.status === "completed" && !meta3.source) return null;
+  if (meta3.event !== "transcript_final") return params;
+  let line;
+  try {
+    line = JSON.parse(params.content);
+  } catch {
+    return params;
+  }
+  if (!line || typeof line !== "object") return params;
+  const kept = Object.fromEntries(FINAL_FIELDS.filter((key) => line[key] !== void 0).map((key) => [key, line[key]]));
+  const { segment_id: _segment, turn_settled: settled, ...rest } = meta3;
+  return { content: JSON.stringify(kept), meta: settled === "false" ? { ...rest, turn_settled: settled } : rest };
+}
+
 // node_modules/ws/wrapper.mjs
 var import_stream2 = __toESM(require_stream(), 1);
 var import_extension = __toESM(require_extension(), 1);
@@ -31484,7 +31503,8 @@ async function connectRemote() {
     requestInit: { headers: { Authorization: `Bearer ${token}` } }
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
-    await local.notification(notification);
+    const params = compactChannelEvent(notification.params);
+    if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === "meeting_disconnected") {
       await closeParticipantPage();
       meetingEnded();
