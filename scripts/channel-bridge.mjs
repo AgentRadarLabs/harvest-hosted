@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
 import { fetchRelease, installRelease, installedRuntime, versionBelow } from './self-update.mjs';
 
-// Must equal package.json "version"; verify-update-gate.mjs fails otherwise.
+// Must equal package.json "version"; verify-auto-update.mjs fails otherwise.
 const CLIENT_VERSION = '0.3.0';
 // Stopping is never refused, even on an outdated client.
 const ALWAYS_ALLOWED = new Set(['leave_meeting', 'close_participant_page']);
