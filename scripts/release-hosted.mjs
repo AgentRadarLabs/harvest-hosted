@@ -32,7 +32,7 @@ const stage = mkdtempSync(resolve(tmpdir(), 'harvest-release-'));
 try {
   const staged = resolve(stage, 'package');
   // From the commit, not the working tree, so line endings and stray edits never reach a release.
-  const tracked = (file) => execFileSync('git', ['show', `HEAD:${file}`], { cwd: root });
+  const tracked = (file) => execFileSync('git', ['show', `HEAD:${file}`], { cwd: root, maxBuffer: 64 << 20 });
   for (const file of [...pkg.files, 'package.json']) {
     mkdirSync(dirname(resolve(staged, file)), { recursive: true });
     writeFileSync(resolve(staged, file), tracked(file));
