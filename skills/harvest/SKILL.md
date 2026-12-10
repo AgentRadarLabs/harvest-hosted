@@ -134,6 +134,16 @@ or a session that has already done long work.
   `claude --dangerously-load-development-channels server:harvest-hosted --effort low --append-system-prompt-file ~/.harvest-hosted/voice-brief.md "Join <meet url>"`
   (`harvest-hosted claude --voice "Join <meet url>"` does the same and refuses
   resumed history).
+- The voice session may run on a faster model than the main session, which
+  keeps its own; the user chooses, and the default is their usual model. Add
+  `--model sonnet` or `--model haiku` to the voice command. Time from a heard
+  line to `speak` (p50, lean session, low effort, Harvest offline simulator,
+  Dec 2026): Opus 5.5 3.0 s, Sonnet 5.5 3.0 s, Haiku 5.5 1.4 s. Haiku answers
+  twice as fast but followed these rules less reliably (once it did not join,
+  twice it skipped the reply-first line), so use it only when the main session
+  does the real work. For comparison, Opus 5.5 carrying 120k tokens of old
+  history took 3.5 s (p90 7.3 s), and a fork of a 1M-token session 4.5 s in a
+  real call.
 - In the voice session, hand any work that needs more than one quick tool call
   to the main session with `SendMessage` (find it with `ListAgents`) when those
   tools exist; otherwise run `claude -p "<task and the context it needs>"` as a
