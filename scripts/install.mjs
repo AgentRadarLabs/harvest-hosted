@@ -12,15 +12,20 @@ const sourcePath = resolve(repositoryRoot, 'skills', 'harvest', 'SKILL.md');
 const registrationSourcePath = resolve(repositoryRoot, 'scripts', 'register.mjs');
 const mcpHeadersSourcePath = resolve(repositoryRoot, 'scripts', 'mcp-headers.mjs');
 const bridgeSourcePath = resolve(repositoryRoot, 'scripts', 'channel-bridge.bundle.mjs');
-// Exact SHA-256 values from the published 0.2.5/0.2.6/0.2.7 tarballs, not Git history.
+// Exact SHA-256 values of files installed by published releases (0.2.5 on), not Git history.
 const KNOWN_INSTALLED_SHA256 = {
-  'SKILL.md': ['67a394a5310d21357219c1a246f37af6528618c68eca2b33ed16d6efb919d354'],
+  'SKILL.md': ['67a394a5310d21357219c1a246f37af6528618c68eca2b33ed16d6efb919d354', 'a57b5b5637bfea0bfca8dad3b95e33602430c47789bb8b1519da497b3e063703', '04b5597f7baae992efeae7456a0fefea1b2de4a027f46b4bdf246c5d1ceae915', 'fd5571eddba6ba6fd7d4673f698c85946a48287154815feeff1666bff2fd639d', '733a47932e368148389b628d5adc872a0afa6f864b949d099feb169de0ea4b73', '858410dcb72057872d88760c099775abf66c1c7326d86ca1350c8928e338e111', '18188ca11ef43b20b75475a3f2da9a6a57fc09db234ff98aaed5e74eb14709f2', '9404fde261e49dcdec73dce83337c631db505f953c277a84d9873e0402141657', '48b3fe4d43883ebe173d47dd00397a0b0bd445783a29477b8be8023ac8d8c723'],
   'register.mjs': ['da59b75822b96eed4d6195e38d6a0b927c3cde063e354ca7630d85f1597d3bf5'],
   'mcp-headers.mjs': ['a043ea14ad3f1cfa3e4ccae8ccc28f2fec8b7d15ae9b878fdc3ec98203657751'],
   'channel-bridge.mjs': [
     '7974ad5893df1bf55d94715d921e3b61834bf2dedbb644cf83d4123c159706d5',
     '297702a654f7deba15584566ae770885bf915eb8803a495588187949fb8a5048',
     'fe911c7bd91434e807c9b459101a63888feb938716658d7e8417267a43f79d1b',
+    '28339c7c339ba6d782381b4c9d90e907a803fa106da394d38d73b033dc88d3f6',
+    '6d2b49f6b1a0aa0308b17ad6cd0b57204d9d7d8177c45b80969cdb42f69ebbe6',
+    'fe17b425673315365b2b6a705f17ab339ba33a219354198382a88e4fae574b7b',
+    'c9e0276c6e06af8de099883c91038a15e681ebff002fc7ff61cf0737a3bde47f',
+    '56febb02585a94153fd894c7ad292141190a55a20597e5fa80a39220e88e742d',
   ],
 };
 const args = process.argv.slice(2);

@@ -1,0 +1,11 @@
+{
+  "minimum": "0.2.17",
+  "releases": {
+    "0.2.17": {
+      "commit": "57fcd37afe26d53be7cbbdf09c44f307f0c63b29",
+      "bundle_sha256": "56febb02585a94153fd894c7ad292141190a55a20597e5fa80a39220e88e742d",
+      "skill_sha256": "48b3fe4d43883ebe173d47dd00397a0b0bd445783a29477b8be8023ac8d8c723",
+      "tarball_sha256": "84898fa62749fb43e5cd8d458a043ea936c3cf4c85976c6f6f85b970a907c71a"
+    }
+  }
+}
