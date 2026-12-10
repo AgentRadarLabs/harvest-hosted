@@ -120,6 +120,25 @@ try {
   await until(() => received.length === 10);
   assert.deepEqual(received[9], terminal);
 
+  // HAR-594: no wake for events that need no reply; finals keep only what an agent acts on.
+  emit('session-1', { content: '{"type":"active_speaker"}', meta: { event: 'active_speaker', session_id: 'primary' } }, false);
+  emit('session-1', { content: '{}', meta: { event: 'speech_terminal', session_id: 'primary', say_id: say.say_id,
+    event_id: '11', status: 'completed' } }, false);
+  const finalLine = { session_id: 'primary', turn_settled: true, type: 'transcript', final: true, seq: 7,
+    segment_id: 'seg-7', source_segment_id: 'seg-7', speaker: 'Anton', csrc: 12345, text: 'Сколько стоит?',
+    tsSttFinal: 1796933338369, tsWsSend: 1796933338371, tsSpeechEnd: 1796933336268, startMs: 1200, endMs: 2900,
+    confidence: 0.93, is_self: false, addressed: true, delivery_lag_ms: 2, bridge_receive_to_notify_ms: 181 };
+  const finalMeta = { event: 'transcript_final', session_id: 'primary', seq: '7', segment_id: 'seg-7',
+    is_self: 'false', turn_settled: 'true', reminder: 'Stay interactive.' };
+  emit('session-1', { content: JSON.stringify(finalLine), meta: finalMeta }, false);
+  await until(() => received.length === 11);
+  assert.deepEqual(received[10], {
+    content: JSON.stringify({ speaker: 'Anton', text: 'Сколько стоит?', segment_id: 'seg-7', seq: 7, addressed: true }),
+    meta: { event: 'transcript_final', session_id: 'primary', seq: '7', is_self: 'false', reminder: 'Stay interactive.' },
+  }, 'quiet events dropped and the final trimmed');
+  const finalBytes = { before: JSON.stringify({ content: JSON.stringify(finalLine), meta: finalMeta }).length,
+    after: JSON.stringify(received[10]).length };
+
   expireSession = true;
   assert.equal((await client.callTool({ name: 'echo', arguments: {} })).content[0].text, 'reconnected');
   assert.equal(initialized, 2);
@@ -134,13 +153,13 @@ try {
   emit('session-2', afterReconnect);
   const self = { content: 'own mock reply', meta: { event: 'utterance_final', cursor: '12', is_self: 'true' } };
   emit('session-2', self);
-  await until(() => received.length === 14);
-  assert.deepEqual(received.slice(10), [...replay.events, afterReconnect, self]);
+  await until(() => received.length === 15);
+  assert.deepEqual(received.slice(11), [...replay.events, afterReconnect, self]);
   const empty = JSON.parse((await client.callTool({ name: 'replay', arguments: { after_cursor: 12 } })).content[0].text);
   assert.deepEqual(empty, { events: [], next_cursor: 12 });
   assert.equal(actions.filter((action) => action.name === 'speak').length, 1);
   assert.ok(actions.find((action) => action.name === 'speak').at >= actions[0].at);
-  console.log(JSON.stringify({ status: 'PASS', events: received.length, initialized,
+  console.log(JSON.stringify({ status: 'PASS', events: received.length, initialized, final_bytes: finalBytes,
     metadata_order: 'preserved', held_tool_delivery: 'green', cursor_replay: 'green',
     generated_say_id: say.say_id, controlled_speak_calls: 1,
     duplicate_passthrough: 'verified', self_passthrough: 'verified', model_invocations: 0,

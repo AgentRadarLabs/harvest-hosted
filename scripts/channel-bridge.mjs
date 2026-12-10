@@ -13,6 +13,7 @@ import { resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { compactChannelEvent } from './channel-events.mjs';
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
 import { fetchRelease, installRelease, installedRuntime, versionBelow } from './self-update.mjs';
 
@@ -127,7 +128,8 @@ async function connectRemote() {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
-    await local.notification(notification);
+    const params = compactChannelEvent(notification.params);
+    if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === 'meeting_disconnected') {
       await closeParticipantPage();
       meetingEnded();

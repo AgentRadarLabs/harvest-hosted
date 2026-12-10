@@ -151,6 +151,33 @@ check(
   manifest.files.join(','),
 );
 
+// HAR-594: --voice starts a lean meeting session and never resumes the long main-session history.
+const { buildClaudeArgs } = await import('./launch-claude.mjs');
+const briefPath = resolve(workspace, 'voice-brief.md');
+writeFileSync(briefPath, 'Owner wants a status call.');
+const voice = buildClaudeArgs(['--voice', '--model', 'opus', 'Join https://meet.google.com/abc-defg-hij'], briefPath);
+check(
+  '--voice adds low effort and the brief, and is not forwarded',
+  JSON.stringify(voice) === JSON.stringify(['--dangerously-load-development-channels', 'server:harvest-hosted',
+    '--effort', 'low', '--append-system-prompt-file', briefPath, '--model', 'opus', 'Join https://meet.google.com/abc-defg-hij']),
+  JSON.stringify(voice),
+);
+check(
+  '--voice keeps an explicit effort and skips a missing brief',
+  JSON.stringify(buildClaudeArgs(['--voice', '--effort', 'medium'], resolve(workspace, 'absent.md')))
+    === JSON.stringify(['--dangerously-load-development-channels', 'server:harvest-hosted', '--effort', 'medium']),
+);
+for (const history of ['--resume', '--continue', '-c', '--fork-session']) {
+  let refused = false;
+  try { buildClaudeArgs(['--voice', history], briefPath); } catch { refused = true; }
+  check(`--voice refuses ${history}`, refused);
+}
+const refusedRun = spawnSync(process.execPath, [binEntry, 'claude', '--voice', '--continue'], {
+  cwd: projectDirectory, env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` }, encoding: 'utf8',
+});
+check('a refused --voice exits 2 before starting Claude', refusedRun.status === 2 && /fresh session/.test(refusedRun.stderr),
+  `${refusedRun.status} ${refusedRun.stderr}`);
+
 if (failures) {
   console.error(`\n${failures} launcher check(s) failed`);
   process.exit(1);
