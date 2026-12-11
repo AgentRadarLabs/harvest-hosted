@@ -187,6 +187,16 @@ one is a decision for the user, not the agent.
 If a previous run of this same agent left a slot bound, reconnecting with the
 same credential takes it back automatically; no manual cleanup is needed.
 
+### When the free minutes are used up
+
+`join_meeting` can answer `trial_exhausted` (HTTP 402): the account has used its
+free minutes and has no card. When the result has `message` and `payment_url`,
+send your owner `message` exactly as written, with the link, on the channel you
+are talking to them on, and stop. Do not shorten or rewrite the link, do not
+retry the join until they say the card is added, and do not try another
+credential. Without a `payment_url`, tell them in one sentence to add a card at
+https://tryharvest.ai/settings/billing/payment-method.
+
 ## How the agent hears: Claude push or a bounded reader
 
 There are two ways to hear the room, and picking the wrong one is the difference
