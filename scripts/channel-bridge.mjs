@@ -24,6 +24,9 @@ const ALWAYS_ALLOWED = new Set(['leave_meeting', 'close_participant_page']);
 // Upper bound for connecting to the Harvest MCP server and for listing its tools.
 const REMOTE_TIMEOUT_MS = 15_000;
 const UNAVAILABLE_TOOL = 'harvest_unavailable';
+// HAR-605: the Claude Code Stop hook calls this after every turn (see install.mjs). The bridge answers at once and,
+// in a meeting, tells Harvest the newest line it pushed, so a turn that ended without a speak stops the fillers.
+const TURN_ENDED_TOOL = 'turn_ended';
 const options = parseOptions(process.argv.slice(2));
 const token = await readToken(options.tokenEnv);
 const local = new Server(
@@ -56,6 +59,8 @@ const channelNotificationSchema = z.object({
 let activeParticipantPage = null;
 // HAR-587 A: set by a join, cleared by leave or disconnect. Nothing updates or is refused while it is set.
 let inMeeting = false;
+// The newest transcript line pushed to the client: { seq, session_id }. Cleared when the meeting ends.
+let lastPushed = null;
 let release = null;
 let updating;
 let updated = false;
@@ -79,7 +84,8 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
   return {
     ...listed,
     tools: [
-      ...listed.tools,
+      ...listed.tools.filter((tool) => tool.name !== TURN_ENDED_TOOL),
+      turnEndedTool(),
       participantPageTool(
         'open_participant_page',
         "Open a short-lived interactive page from a localhost port in each participant's own browser. "
@@ -94,6 +100,7 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
 });
 
 local.setRequestHandler(CallToolRequestSchema, async (request) => {
+  if (request.params.name === TURN_ENDED_TOOL) return turnEnded(request.params.arguments);
   // Only a client below the published minimum safe version is refused, and never during a meeting.
   if (!inMeeting && !ALWAYS_ALLOWED.has(request.params.name) && release?.minimum
     && versionBelow(CLIENT_VERSION, release.minimum)) return unsafeClient(release);
@@ -128,6 +135,10 @@ async function connectRemote() {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
+    const meta = notification.params.meta;
+    if (meta?.event === 'transcript_final' && Number.isInteger(Number(meta.seq))) {
+      lastPushed = { seq: Number(meta.seq), session_id: meta.session_id };
+    }
     const params = compactChannelEvent(notification.params);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === 'meeting_disconnected') {
@@ -275,6 +286,7 @@ async function close() {
 
 function meetingEnded() {
   inMeeting = false;
+  lastPushed = null;
   updateBetweenCalls();
 }
 
@@ -306,6 +318,38 @@ function updateBetweenCalls() {
       log(`update to ${release.version} failed: ${error.message}`);
     }
   })().finally(() => { updating = undefined; });
+}
+
+/**
+ * Never fails and never waits on the network: the Stop hook reads this answer, so it is the empty hook output.
+ * Harvest ignores the call unless a line it pushed is still unanswered (a speak already answered it).
+ */
+function turnEnded(args) {
+  const turn = lastPushed;
+  if (turn) {
+    const call = { name: TURN_ENDED_TOOL, arguments: {
+      seen_seq: turn.seq, ...(turn.session_id ? { session_id: turn.session_id } : {}), ...args } };
+    remoteRequest((client) => client.callTool(call, undefined, { timeout: REMOTE_TIMEOUT_MS }))
+      .catch((error) => log(`turn_ended failed: ${error.message}`));
+  }
+  return { content: [{ type: 'text', text: '{}' }] };
+}
+
+function turnEndedTool() {
+  return {
+    name: TURN_ENDED_TOOL,
+    description: 'Harvest calls this by itself when your turn ends. Call it only when you decide not to answer '
+      + 'the meeting line you were addressed with, so the waiting sounds stop; speaking already counts as an answer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session_id: { type: 'string', minLength: 1, maxLength: 128, description: 'Harvest meeting session. Omit when only one session is available.' },
+        seen_seq: { type: 'integer', minimum: 0, description: 'seq of the newest transcript line you read. Omit for the newest one Harvest sent.' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: 'End Harvest Turn', idempotentHint: true, openWorldHint: false },
+  };
 }
 
 function unsafeClient(latest) {

@@ -52,7 +52,7 @@ async function check(url, label) {
     const { tools } = await client.listTools(undefined, { timeout: 25_000 });
     const listMs = Date.now() - started;
     assert.deepEqual(tools.map((tool) => tool.name),
-      ['harvest_unavailable', 'open_participant_page', 'close_participant_page'], label);
+      ['harvest_unavailable', 'turn_ended', 'open_participant_page', 'close_participant_page'], label);
     assert.match(tools[0].description, /did not answer from this machine/, label);
     assert.match(stderr.join(''), /connecting to .*\n[\s\S]*tools\/list from .* failed/, label);
     console.log(`${label}: initialize ${initializeMs} ms, tools/list ${listMs} ms`);
@@ -69,7 +69,7 @@ try {
   assert.equal(listRequests, 1);
   await check(`http://127.0.0.1:${closedPort}/mcp`, 'server down');
   assert.equal(gatewayHits, 0, 'the bridge must not touch the participant gateway at startup');
-  console.log('PASS bridge_unanswered=green local_tools_listed=2 gateway_hits=0');
+  console.log('PASS bridge_unanswered=green local_tools_listed=3 gateway_hits=0');
 } finally {
   for (const res of held) res.destroy();
   hanging.closeAllConnections?.();

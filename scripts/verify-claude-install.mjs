@@ -49,6 +49,12 @@ try {
   requireFile(join(target, 'register.mjs'));
   requireFile(helperPath);
   requireFile(bridgePath);
+  // HAR-605: the skill folder is a skills-directory plugin whose Stop hook calls the bridge's turn_ended.
+  const plugin = JSON.parse(readFileSync(join(target, '.claude-plugin', 'plugin.json'), 'utf8'));
+  if (JSON.stringify(plugin.hooks) !== JSON.stringify({ Stop: [{ hooks: [{
+    type: 'mcp_tool', server: 'harvest-hosted', tool: 'turn_ended', timeout: 5 }] }] })) {
+    throw new Error(`unexpected Stop hook: ${JSON.stringify(plugin.hooks)}`);
+  }
 
   const calls = readFileSync(capturePath, 'utf8').trim().split(/\r?\n/).map(JSON.parse);
   // One registration for two installs: the second must recognise its own entry and do nothing.
@@ -107,7 +113,7 @@ try {
     }
   }
 
-  console.log('PASS claude_skill_install=green mcp_user_scope=green dynamic_auth=green idempotent=green unsafe_entry=refused cli_secret_leaks=0');
+  console.log('PASS claude_skill_install=green stop_hook=green mcp_user_scope=green dynamic_auth=green idempotent=green unsafe_entry=refused cli_secret_leaks=0');
 } finally {
   rmSync(tempHome, { recursive: true, force: true });
 }

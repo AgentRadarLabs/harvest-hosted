@@ -31409,6 +31409,7 @@ var CLIENT_VERSION = "0.3.0";
 var ALWAYS_ALLOWED = /* @__PURE__ */ new Set(["leave_meeting", "close_participant_page"]);
 var REMOTE_TIMEOUT_MS = 15e3;
 var UNAVAILABLE_TOOL = "harvest_unavailable";
+var TURN_ENDED_TOOL = "turn_ended";
 var options = parseOptions(process.argv.slice(2));
 var token = await readToken(options.tokenEnv);
 var local = new Server(
@@ -31439,6 +31440,7 @@ var channelNotificationSchema = external_exports.object({
 });
 var activeParticipantPage = null;
 var inMeeting = false;
+var lastPushed = null;
 var release = null;
 var updating;
 var updated = false;
@@ -31460,7 +31462,8 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
   return {
     ...listed,
     tools: [
-      ...listed.tools,
+      ...listed.tools.filter((tool) => tool.name !== TURN_ENDED_TOOL),
+      turnEndedTool(),
       participantPageTool(
         "open_participant_page",
         "Open a short-lived interactive page from a localhost port in each participant's own browser. Return a shareable URL for meeting chat; the tunnel credential stays outside model context."
@@ -31473,6 +31476,7 @@ local.setRequestHandler(ListToolsRequestSchema, async (request) => {
   };
 });
 local.setRequestHandler(CallToolRequestSchema, async (request) => {
+  if (request.params.name === TURN_ENDED_TOOL) return turnEnded(request.params.arguments);
   if (!inMeeting && !ALWAYS_ALLOWED.has(request.params.name) && release?.minimum && versionBelow(CLIENT_VERSION, release.minimum)) return unsafeClient(release);
   if (request.params.name === UNAVAILABLE_TOOL) return retryRemoteTools();
   if (request.params.name === "open_participant_page") {
@@ -31503,6 +31507,10 @@ async function connectRemote() {
     requestInit: { headers: { Authorization: `Bearer ${token}` } }
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
+    const meta3 = notification.params.meta;
+    if (meta3?.event === "transcript_final" && Number.isInteger(Number(meta3.seq))) {
+      lastPushed = { seq: Number(meta3.seq), session_id: meta3.session_id };
+    }
     const params = compactChannelEvent(notification.params);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === "meeting_disconnected") {
@@ -31632,6 +31640,7 @@ async function close() {
 }
 function meetingEnded() {
   inMeeting = false;
+  lastPushed = null;
   updateBetweenCalls();
 }
 function updateBetweenCalls() {
@@ -31660,6 +31669,33 @@ function updateBetweenCalls() {
   })().finally(() => {
     updating = void 0;
   });
+}
+function turnEnded(args) {
+  const turn = lastPushed;
+  if (turn) {
+    const call = { name: TURN_ENDED_TOOL, arguments: {
+      seen_seq: turn.seq,
+      ...turn.session_id ? { session_id: turn.session_id } : {},
+      ...args
+    } };
+    remoteRequest((client) => client.callTool(call, void 0, { timeout: REMOTE_TIMEOUT_MS })).catch((error51) => log(`turn_ended failed: ${error51.message}`));
+  }
+  return { content: [{ type: "text", text: "{}" }] };
+}
+function turnEndedTool() {
+  return {
+    name: TURN_ENDED_TOOL,
+    description: "Harvest calls this by itself when your turn ends. Call it only when you decide not to answer the meeting line you were addressed with, so the waiting sounds stop; speaking already counts as an answer.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        session_id: { type: "string", minLength: 1, maxLength: 128, description: "Harvest meeting session. Omit when only one session is available." },
+        seen_seq: { type: "integer", minimum: 0, description: "seq of the newest transcript line you read. Omit for the newest one Harvest sent." }
+      },
+      additionalProperties: false
+    },
+    annotations: { title: "End Harvest Turn", idempotentHint: true, openWorldHint: false }
+  };
 }
 function unsafeClient(latest) {
   return {
