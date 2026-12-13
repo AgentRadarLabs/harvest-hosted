@@ -33,6 +33,14 @@ const KNOWN_INSTALLED_SHA256 = {
     'f2229c898f070ba9e4faef5c1a453c92c5708bc58196d507e85674fa1b311cc5',
   ],
 };
+// HAR-605: makes the Claude Code skill folder a skills-directory plugin whose Stop hook tells the bridge that a turn
+// ended, so the meeting's waiting sounds stop when the agent chose not to answer. The bridge answers the call at once
+// and does nothing outside a meeting; a failed call is a non-blocking hook error and never holds up Claude.
+const CLAUDE_TURN_END_PLUGIN = `${JSON.stringify({
+  name: 'harvest',
+  description: 'Tells Harvest when a Claude Code turn ends, so a meeting line the agent chose not to answer stops the waiting sounds.',
+  hooks: { Stop: [{ hooks: [{ type: 'mcp_tool', server: 'harvest-hosted', tool: 'turn_ended', timeout: 5 }] }] },
+}, null, 2)}\n`;
 const args = process.argv.slice(2);
 
 // `harvest-hosted claude ...` is a launcher, not an install: it starts Claude Code in this
@@ -83,6 +91,7 @@ installFiles(targetDirectory, [
   [registrationTargetPath, registrationSource],
   [mcpHeadersTargetPath, mcpHeadersSource],
   [bridgeTargetPath, bridgeSource],
+  ...(runtime === 'claude-code' ? [[resolve(targetDirectory, '.claude-plugin', 'plugin.json'), CLAUDE_TURN_END_PLUGIN]] : []),
 ], upgrade);
 if (runtime === 'claude-code') configureClaudeMcp(bridgeTargetPath);
 if (runtime === 'codex') configureCodexMcp(bridgeTargetPath);
@@ -225,6 +234,7 @@ function installFiles(directory, files, upgrade) {
     const [path, content] = files[index];
     if (existing[index]?.equals(Buffer.from(content))) continue;
     const temporary = `${path}.${process.pid}.tmp`;
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     writeFileSync(temporary, content, { encoding: 'utf8', flag: 'wx' });
     renameSync(temporary, path);
   }

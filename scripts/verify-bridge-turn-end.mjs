@@ -1,0 +1,136 @@
+#!/usr/bin/env node
+
+// HAR-605: the Claude Code Stop hook calls the bridge's turn_ended; the bridge answers at once with the empty hook
+// output and, in a meeting, tells Harvest the newest line it pushed. Real HTTP/SSE -> bundled stdio bridge, no model.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { z } from 'zod';
+
+const streams = new Map();
+const calls = [];
+let flagOn = true;
+let hold = false;
+const server = createServer(async (req, res) => {
+  if (req.url === '/client/harvest-hosted.json') { res.writeHead(404).end(); return; }
+  const session = req.headers['mcp-session-id'];
+  if (req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    res.flushHeaders();
+    streams.set(session, res);
+    return;
+  }
+  if (req.method === 'DELETE') { res.writeHead(200).end(); return; }
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  const message = JSON.parse(body);
+  res.setHeader('Content-Type', 'application/json');
+  const reply = (result) => res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+  if (message.method === 'initialize') {
+    res.setHeader('Mcp-Session-Id', 'session-1');
+    reply({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'turn-end-fixture', version: '1' } });
+  } else if (message.method === 'notifications/initialized') {
+    res.writeHead(202).end();
+  } else if (message.method === 'tools/list') {
+    reply({ tools: ['speak', 'turn_ended'].map((name) => ({ name, inputSchema: { type: 'object' } })) });
+  } else if (message.method === 'tools/call') {
+    calls.push({ ...message.params, at: Date.now() });
+    if (hold) await new Promise((done) => setTimeout(done, 2_000));
+    // Flag off: the gateway has no such tool.
+    if (!flagOn) res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: 'Tool turn_ended not found' } }));
+    else reply({ content: [{ type: 'text', text: JSON.stringify({ status: 'completed', declined: true }) }] });
+  } else res.writeHead(400).end();
+});
+
+async function until(check, what) {
+  const deadline = Date.now() + 3000;
+  while (!check()) {
+    assert.ok(Date.now() < deadline, `timed out: ${what}`);
+    await new Promise((done) => setTimeout(done, 10));
+  }
+}
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+function emitFinal(seq) {
+  streams.get('session-1').write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/claude/channel',
+    params: { content: JSON.stringify({ speaker: 'Anton', text: `line ${seq}`, seq }),
+      meta: { event: 'transcript_final', session_id: 'primary', seq: String(seq), is_self: 'false' } } })}\n\n`);
+}
+
+let client;
+try {
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [resolve(import.meta.dirname, 'channel-bridge.bundle.mjs'), '--url', `http://127.0.0.1:${server.address().port}/mcp`],
+    env: { ...process.env, HARVEST_TOKEN: `hvst_live_${'a'.repeat(43)}` }, stderr: 'pipe',
+  });
+  client = new Client({ name: 'turn-end-fixture', version: '1' });
+  let pushed = 0;
+  client.setNotificationHandler(z.object({ method: z.literal('notifications/claude/channel'),
+    params: z.object({ content: z.string(), meta: z.record(z.string(), z.string()).optional() }) }), () => { pushed += 1; });
+  await client.connect(transport);
+  await until(() => streams.has('session-1'), 'SSE stream');
+
+  const listed = (await client.listTools()).tools.filter((tool) => tool.name === 'turn_ended');
+  assert.equal(listed.length, 1, 'turn_ended is listed once, the bridge copy');
+  assert.match(listed[0].description, /calls this by itself/);
+
+  const hook = async () => {
+    const started = Date.now();
+    const result = await client.callTool({ name: 'turn_ended', arguments: {} });
+    return { result, ms: Date.now() - started };
+  };
+  const empty = [{ type: 'text', text: '{}' }];
+
+  // Outside a meeting the hook costs one local round trip and sends nothing.
+  let ended = await hook();
+  assert.deepEqual(ended.result.content, empty);
+  assert.ok(!ended.result.isError);
+  await pause(200);
+  assert.equal(calls.length, 0, 'no network call before any line was pushed');
+
+  // In a meeting: the answer does not wait for Harvest, and Harvest hears the newest pushed seq within 1 s.
+  emitFinal(6);
+  emitFinal(7);
+  await until(() => pushed === 2, 'finals pushed');
+  hold = true;
+  const stoppedAt = Date.now();
+  ended = await hook();
+  assert.deepEqual(ended.result.content, empty);
+  const heldMs = ended.ms;
+  assert.ok(heldMs < 500, `hook answered in ${heldMs} ms while Harvest held the call`);
+  await until(() => calls.length === 1, 'turn_ended forwarded');
+  assert.ok(calls[0].at - stoppedAt < 1000, 'Harvest hears the turn end within 1 s');
+  assert.deepEqual(calls[0].arguments, { seen_seq: 7, session_id: 'primary' });
+  hold = false;
+
+  // An agent that passes on an older line names it; its own seen_seq wins.
+  await client.callTool({ name: 'turn_ended', arguments: { seen_seq: 6 } });
+  await until(() => calls.length === 2, 'model turn_ended forwarded');
+  assert.deepEqual(calls[1].arguments, { seen_seq: 6, session_id: 'primary' });
+
+  // Flag off on the gateway: the call fails there, the hook still gets the empty output.
+  flagOn = false;
+  ended = await hook();
+  assert.deepEqual(ended.result.content, empty);
+  assert.ok(!ended.result.isError);
+  await until(() => calls.length === 3, 'flag-off call reached the gateway');
+
+  // After the meeting ends nothing is forwarded again.
+  streams.get('session-1').write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/claude/channel',
+    params: { content: '{}', meta: { event: 'meeting_disconnected', session_id: 'primary' } } })}\n\n`);
+  await until(() => pushed === 3, 'disconnect pushed');
+  await hook();
+  await pause(200);
+  assert.equal(calls.length, 3, 'no turn_ended after the meeting ended');
+  console.log(JSON.stringify({ status: 'PASS', forwarded: calls.map((call) => call.arguments), hook_ms_while_held: heldMs,
+    model_invocations: 0 }));
+} finally {
+  await client?.close().catch(() => undefined);
+  for (const stream of streams.values()) stream.end();
+  server.closeAllConnections();
+  await new Promise((done) => server.close(done));
+}

@@ -49,6 +49,7 @@ try {
   for (const file of ['SKILL.md', 'register.mjs', 'mcp-headers.mjs', 'channel-bridge.mjs']) {
     if (!existsSync(join(target, file))) throw new Error(`missing installed file: ${file}`);
   }
+  if (existsSync(join(target, '.claude-plugin'))) throw new Error('the Claude Stop-hook plugin is for Claude Code only');
 
   if (!readFileSync(bridgePath).equals(readFileSync(join(root, 'scripts', 'channel-bridge.bundle.mjs')))) {
     throw new Error('installed bridge differs from the current release');
