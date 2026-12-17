@@ -36,6 +36,7 @@ const server = createServer(async (req, res) => {
   } else if (message.method === 'tools/list') {
     reply({ tools: ['speak', 'turn_ended'].map((name) => ({ name, inputSchema: { type: 'object' } })) });
   } else if (message.method === 'tools/call') {
+    if (message.params.name !== 'turn_ended') { reply({ content: [{ type: 'text', text: '{}' }] }); return; }
     calls.push({ ...message.params, at: Date.now() });
     if (hold) await new Promise((done) => setTimeout(done, 2_000));
     // Flag off: the gateway has no such tool.
@@ -72,7 +73,6 @@ try {
   client.setNotificationHandler(z.object({ method: z.literal('notifications/claude/channel'),
     params: z.object({ content: z.string(), meta: z.record(z.string(), z.string()).optional() }) }), () => { pushed += 1; });
   await client.connect(transport);
-  await until(() => streams.has('session-1'), 'SSE stream');
 
   const listed = (await client.listTools()).tools.filter((tool) => tool.name === 'turn_ended');
   assert.equal(listed.length, 1, 'turn_ended is listed once, the bridge copy');
@@ -91,6 +91,11 @@ try {
   assert.ok(!ended.result.isError);
   await pause(200);
   assert.equal(calls.length, 0, 'no network call before any line was pushed');
+  assert.equal(streams.size, 0, 'the hook does not connect the bridge');
+
+  // The first meeting call connects the bridge.
+  await client.callTool({ name: 'speak', arguments: {} });
+  await until(() => streams.has('session-1'), 'SSE stream');
 
   // In a meeting: the answer does not wait for Harvest, and Harvest hears the newest pushed seq within 1 s.
   emitFinal(6);

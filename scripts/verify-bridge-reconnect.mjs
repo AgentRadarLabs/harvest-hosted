@@ -60,7 +60,8 @@ try {
   });
   client = new Client({ name: 'bridge-reconnect-check', version: '1' });
   await client.connect(transport);
-  assert.equal((await client.listTools()).tools[0].name, 'echo');
+  assert.ok((await client.listTools()).tools.some((tool) => tool.name === 'join_meeting'));
+  assert.equal(initialized, 0, 'listing tools never connects');
   const results = await Promise.all([
     client.callTool({ name: 'echo', arguments: {} }),
     client.callTool({ name: 'echo', arguments: {} }),

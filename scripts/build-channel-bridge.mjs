@@ -32,6 +32,8 @@ export async function buildBridge({ outfile, version, readSource = (path) => rea
       name: 'harvest-sources',
       setup(builder) {
         builder.onResolve({ filter: /channel-bridge\.release\.mjs$/ }, (args) => ({ path: args.path }));
+        builder.onLoad({ filter: /[\\/]scripts[\\/][^\\/]+\.json$/ }, (args) => (
+          { contents: readSource(`scripts/${args.path.split(/[\\/]/).pop()}`), loader: 'json' }));
         builder.onLoad({ filter: /[\\/]scripts[\\/][^\\/]+\.mjs$/ }, (args) => {
           const path = `scripts/${args.path.split(/[\\/]/).pop()}`;
           if (path !== 'scripts/channel-bridge.release.mjs') return { contents: readSource(path), loader: 'js' };
