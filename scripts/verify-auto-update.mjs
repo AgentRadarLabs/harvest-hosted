@@ -100,8 +100,8 @@ try {
   // 1. A release published mid-meeting: no refusal and no update during the call; the update runs after leave.
   const inCall = await startInstalledBridge('in-call');
   clients.push(inCall.client);
-  await settle(() => inCall.stderr().includes('release check failed: release manifest HTTP 404'), 'startup release check');
   assert.equal((await inCall.call('join_meeting')).content[0].text, 'ok');
+  await settle(() => inCall.stderr().includes('release check failed: release manifest HTTP 404'), 'first-call release check');
   manifest = release({ minimum: next });
   for (const tool of ['speak', 'speak', 'get_join_status']) assert.equal((await inCall.call(tool)).content[0].text, 'ok', tool);
   await new Promise((done) => setTimeout(done, 500));
@@ -111,22 +111,23 @@ try {
   assert.deepEqual(installs(), ['--runtime claude-code --upgrade']);
   assert.match(inCall.stderr(), new RegExp(`installed Harvest ${next.replaceAll('.', '\\.')}; it loads at the next session start`));
 
-  // 2. Below the published minimum while idle: meeting calls are refused (leave is not), and it updates at startup.
+  // 2. Below the published minimum while idle: the first call reads the release, so meeting calls are refused (leave
+  // is not), and it updates in the background.
   const unsafe = await startInstalledBridge('unsafe');
   clients.push(unsafe.client);
-  await settle(() => installs().length === 2, 'idle startup update');
   const refused = await unsafe.call('join_meeting');
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, new RegExp(`below the minimum safe version ${next.replaceAll('.', '\\.')}`));
   assert.equal((await unsafe.call('leave_meeting')).content[0].text, 'ok', 'leaving is never refused');
+  await settle(() => installs().length === 2, 'idle first-call update');
 
   // 3. A tarball that does not match the published sha256 is never installed; no minimum means nothing is refused.
   manifest = release({ sha256: '0'.repeat(64) });
   const tampered = await startInstalledBridge('tampered');
   clients.push(tampered.client);
+  assert.equal((await tampered.call('join_meeting')).content[0].text, 'ok');
   await settle(() => tampered.stderr().includes('does not match the published'), 'hash mismatch is logged');
   assert.equal(installs().length, 2);
-  assert.equal((await tampered.call('join_meeting')).content[0].text, 'ok');
 
   assert.deepEqual(called.filter((tool) => tool === 'join_meeting').length, 2, 'the unsafe join never reached the server');
   console.log('PASS auto_update=green in_call_uninterrupted=green unsafe_refused=green tampered_refused=green');

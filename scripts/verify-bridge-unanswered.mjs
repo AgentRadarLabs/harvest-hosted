@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// HAR-584: tools/list must always be answered. When the Harvest server hangs or is down, the bridge
-// answers initialize at once and lists its local tools plus harvest_unavailable, never touching the gateway.
+// HAR-584: tools/list must always be answered. The bridge answers initialize and tools/list locally, without any
+// request to the Harvest server or the participant gateway; a call to a server that is down names the failure.
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -9,9 +9,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const held = [];
-let listRequests = 0;
+let hangingHits = 0;
 // Answers initialize, then holds the SSE GET and tools/list open forever (what Node 26 saw from prod).
 const hanging = createServer(async (req, res) => {
+  hangingHits += 1;
   if (req.method !== 'POST') { held.push(res); return; }
   let text = '';
   for await (const chunk of req) text += chunk;
@@ -23,7 +24,6 @@ const hanging = createServer(async (req, res) => {
       protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '1' },
     } }));
   } else if (message.method === 'tools/list') {
-    listRequests += 1;
     held.push(res);
   } else {
     res.writeHead(202).end();
@@ -49,12 +49,14 @@ async function check(url, label) {
     await client.connect(transport, { timeout: 3_000 });
     const initializeMs = Date.now() - started;
     started = Date.now();
-    const { tools } = await client.listTools(undefined, { timeout: 25_000 });
+    const { tools } = await client.listTools(undefined, { timeout: 3_000 });
     const listMs = Date.now() - started;
-    assert.deepEqual(tools.map((tool) => tool.name),
-      ['harvest_unavailable', 'turn_ended', 'open_participant_page', 'close_participant_page'], label);
-    assert.match(tools[0].description, /did not answer from this machine/, label);
-    assert.match(stderr.join(''), /connecting to .*\n[\s\S]*tools\/list from .* failed/, label);
+    assert.ok(tools.some((tool) => tool.name === 'join_meeting'), label);
+    assert.deepEqual(tools.slice(-2).map((tool) => tool.name), ['harvest_more', 'turn_ended'], label);
+    assert.doesNotMatch(stderr.join(''), /connecting to/, label);
+    if (label === 'server down') {
+      await assert.rejects(client.callTool({ name: 'join_meeting', arguments: {} }), /did not answer from this machine/);
+    }
     console.log(`${label}: initialize ${initializeMs} ms, tools/list ${listMs} ms`);
   } finally {
     await client.close().catch(() => undefined);
@@ -66,10 +68,10 @@ try {
   const closedPort = closed.address().port;
   await new Promise((done) => closed.close(done));
   await check(`http://127.0.0.1:${hanging.address().port}/mcp`, 'tools/list hangs');
-  assert.equal(listRequests, 1);
+  assert.equal(hangingHits, 0, 'initialize and tools/list never reach the Harvest server');
   await check(`http://127.0.0.1:${closedPort}/mcp`, 'server down');
   assert.equal(gatewayHits, 0, 'the bridge must not touch the participant gateway at startup');
-  console.log('PASS bridge_unanswered=green local_tools_listed=3 gateway_hits=0');
+  console.log('PASS bridge_unanswered=green tools_listed_locally=green server_hits=0 gateway_hits=0');
 } finally {
   for (const res of held) res.destroy();
   hanging.closeAllConnections?.();
