@@ -36,6 +36,12 @@
       "bundle_sha256": "f2229c898f070ba9e4faef5c1a453c92c5708bc58196d507e85674fa1b311cc5",
       "skill_sha256": "3912dcce4c28ef2fe69fc5a725acbd0a10fa6dcd052819e91ec10a818f34cf5a",
       "tarball_sha256": "8ebc89fccff2d030d93993bf87e7da068ddd3f4f78c1780b6856f8f642d60873"
+    },
+    "0.2.23": {
+      "commit": "cf590ca9d6b7efa5b031de5ae66494bb7a74b407",
+      "bundle_sha256": "f241cbf89c3cddd1700744b367d54b5d585f774e3e105c17aa13cab8b830f1ef",
+      "skill_sha256": "8c9c5429cfda0f6e3f10d58e5986a68d0a20f9e2ffb6a78b1fa634d1eac06a28",
+      "tarball_sha256": "55c041238ade63fc7c2f8029268e38d611d460ca34aa01eebfc8beace77191e0"
     }
   }
 }
