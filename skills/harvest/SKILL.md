@@ -1,6 +1,6 @@
 ---
 name: harvest
-description: Join a user-authorized Google Meet with Harvest (hear, speak, chat, participants, screen) or install and connect Harvest.
+description: Join a user-authorized Google Meet or Zoom meeting with Harvest (hear, speak, chat, participants, screen) or install and connect Harvest.
 ---
 
 # Harvest meeting mode
@@ -27,7 +27,13 @@ named here, such as `take_screenshot`, `show_slide`, `read_chat_messages`,
 
 ## Before joining
 
-1. Require one valid Google Meet URL from the user.
+1. Require one valid meeting URL from the user: Google Meet, or Zoom
+   (`zoom.us/j/...`, `zoom.us/w/...`, or a company subdomain such as
+   `us02web.zoom.us/j/...`; keep the `pwd` passcode if the link has one).
+   Microsoft Teams is not supported; tell the user so and stop. On Zoom the
+   bot joins like a person through the Zoom web client, so the host may need
+   to admit it from the waiting room. The same tools work on Zoom: speak,
+   chat, participants, hand, reactions, screen share and screenshot.
 2. Confirm `HARVEST_TOKEN` or a saved Harvest credential exists without
    printing or reading its value aloud.
 3. Use `scripts/register.mjs` from the clone, or the
