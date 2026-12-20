@@ -1,10 +1,10 @@
 {
-  "gateway": "tohaidk/harvest-bot cd52b3b3 src/mcp/HarvestMcpServer.ts",
+  "gateway": "tohaidk/harvest-bot 53421a24 src/mcp/HarvestMcpServer.ts with HARVEST_ZOOM_JOIN=true",
   "tools": [
     {
       "name": "join_meeting",
-      "title": "Join Google Meet",
-      "description": "Attach Harvest to exactly one Google Meet. By default this preserves the blocking v0.2 contract and returns only when the bot is active. Set async=true to return an operation_id after ECS accepts the task, then poll get_join_status for truthful Google admission state. If an agent WebSocket is already live, this adopts it and returns status=already_exists. Otherwise it starts the proven named Docker bot and returns status=started only after the post-admission say-channel hello is received. Repeating the same URL is idempotent. A different URL while a session is active returns busy_single_session. Join can take up to 210 seconds; timeouts and cancellation stop the spawned container.",
+      "title": "Join Google Meet or Zoom",
+      "description": "Attach Harvest to exactly one Google Meet or Zoom meeting. By default this preserves the blocking v0.2 contract and returns only when the bot is active. Set async=true to return an operation_id after ECS accepts the task, then poll get_join_status for truthful Google admission state. If an agent WebSocket is already live, this adopts it and returns status=already_exists. Otherwise it starts the proven named Docker bot and returns status=started only after the post-admission say-channel hello is received. Repeating the same URL is idempotent. A different URL while a session is active returns busy_single_session. Join can take up to 210 seconds; timeouts and cancellation stop the spawned container.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -444,7 +444,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
       "annotations": {
-        "title": "Join Google Meet",
+        "title": "Join Google Meet or Zoom",
         "idempotentHint": true,
         "openWorldHint": true
       },
@@ -485,7 +485,7 @@
     {
       "name": "speak",
       "title": "Speak in the Meeting",
-      "description": "Say text out loud through Harvest in the active Meet. This is a command into a live call. The socket serializes requests and follows the configured human-floor policy. A confirmed speech end may receive immediate floor credit; newer activity or explicit human-aware mode requires a quiet gap. Stale or floor-timeout requests are rejected, and output is capped at 10 speaks per minute. completed means playback finished; started means audio began and playback continues (await_playback: false); the say_id matches a later voice_instructions changes how the line is delivered, not how fast: the speaking rate is a server setting, so a request to speak slower or faster is answered honestly rather than with a style hint. speech_terminal channel event with completed or rejected status. accepted means confirmation timed out; rejected always includes a reason. An interrupted result reports how much of the text the human actually heard; the remainder is dropped, so never resume it. Answer the new turn instead. A post_interrupt_cooldown rejection means the human still holds the floor: wait retry_after_ms, read the fresh transcript, then answer what they actually said. A yield_turn rejection means the same line has already been cut twice. Give up on it entirely. The server never decides when to speak; that policy belongs to you. Pass reply_to_segment_id from the transcript (source_segment_id for a coalesced notification) to measure speech-end through first audio in the meeting; omitted or unmatched IDs have no turn latency metric. A reply is rejected with reason superseded when, before it played, the person it answers or anyone addressing you started a newer line: read it and answer both in one reply. A reply is rejected with reason already_repeated when Harvest already replayed your last line word for word because someone asked \"what?\": do not say it again.",
+      "description": "Say text out loud through Harvest in the active meeting. This is a command into a live call. The socket serializes requests and follows the configured human-floor policy. A confirmed speech end may receive immediate floor credit; newer activity or explicit human-aware mode requires a quiet gap. Stale or floor-timeout requests are rejected, and output is capped at 10 speaks per minute. completed means playback finished; started means audio began and playback continues (await_playback: false); the say_id matches a later voice_instructions changes how the line is delivered, not how fast: the speaking rate is a server setting, so a request to speak slower or faster is answered honestly rather than with a style hint. speech_terminal channel event with completed or rejected status. accepted means confirmation timed out; rejected always includes a reason. An interrupted result reports how much of the text the human actually heard; the remainder is dropped, so never resume it. Answer the new turn instead. A post_interrupt_cooldown rejection means the human still holds the floor: wait retry_after_ms, read the fresh transcript, then answer what they actually said. A yield_turn rejection means the same line has already been cut twice. Give up on it entirely. The server never decides when to speak; that policy belongs to you. Pass reply_to_segment_id from the transcript (source_segment_id for a coalesced notification) to measure speech-end through first audio in the meeting; omitted or unmatched IDs have no turn latency metric. A reply is rejected with reason superseded when, before it played, the person it answers or anyone addressing you started a newer line: read it and answer both in one reply. A reply is rejected with reason already_repeated when Harvest already replayed your last line word for word because someone asked \"what?\": do not say it again.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -560,8 +560,8 @@
     },
     {
       "name": "send_chat_message",
-      "title": "Send Meet Chat Message",
-      "description": "Post text or a link into the active Google Meet chat as this Harvest participant. The call completes only after the message appears in the room chat log; a rejected result includes the exact UI failure.",
+      "title": "Send Meeting Chat Message",
+      "description": "Post text or a link into the active Google Meet or Zoom meeting chat as this Harvest participant. The call completes only after the message appears in the room chat log; a rejected result includes the exact UI failure.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -581,7 +581,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
       "annotations": {
-        "title": "Send Meet Chat Message",
+        "title": "Send Meeting Chat Message",
         "destructiveHint": false,
         "openWorldHint": true
       },
@@ -678,7 +678,7 @@
     {
       "name": "get_meeting_participants",
       "title": "Get Meeting Participants",
-      "description": "Read the current Google Meet participant count and visible names from the active session. This never invents names: if the Meet roster cannot be read or restored, it returns a rejected result. If Harvest is speaking, retry after speech completes.",
+      "description": "Read the current Google Meet or Zoom meeting participant count and visible names from the active session. This never invents names: if the roster cannot be read or restored, it returns a rejected result. If Harvest is speaking, retry after speech completes.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -701,7 +701,7 @@
     {
       "name": "start_screen_share",
       "title": "Start Harvest Screen Share",
-      "description": "Present agent-authored 1280x720 HTML in the active Google Meet: one page (html) or a whole presentation (slides, shown from slide 1; page it with show_slide). To present: in one message, first call speak with await_playback false (a 3-4 sentence opener, at most 280 characters), then this tool with neither html nor slides: an animated \"Preparing your slides\" screen goes up while you talk. Main session: never write slide HTML; spawn one subagent on a fast model (Sonnet or Haiku) in the background with only JSON metadata per slide, and keep talking until the slides are up. Slide subagent: write the HTML yourself and call this tool once with slides for the same session_id; never spawn another agent. Use self-contained HTML: Tailwind utility classes work (CSS is built for the classes you use), inline CSS and data images too; scripts and network requests are blocked. Success is returned only after Meet exposes its Stop presenting control. With neither html nor slides it returns status started at once and the placeholder goes up in the background, so keep talking.",
+      "description": "Present agent-authored 1280x720 HTML in the active Google Meet or Zoom meeting: one page (html) or a whole presentation (slides, shown from slide 1; page it with show_slide). To present: in one message, first call speak with await_playback false (a 3-4 sentence opener, at most 280 characters), then this tool with neither html nor slides: an animated \"Preparing your slides\" screen goes up while you talk. Main session: never write slide HTML; spawn one subagent on a fast model (Sonnet or Haiku) in the background with only JSON metadata per slide, and keep talking until the slides are up. Slide subagent: write the HTML yourself and call this tool once with slides for the same session_id; never spawn another agent. Use self-contained HTML: Tailwind utility classes work (CSS is built for the classes you use), inline CSS and data images too; scripts and network requests are blocked. Success is returned only after the meeting shows its stop-sharing control. With neither html nor slides it returns status started at once and the placeholder goes up in the background, so keep talking.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -737,7 +737,7 @@
     },
     {
       "name": "leave_meeting",
-      "title": "Leave Google Meet",
+      "title": "Leave Google Meet or Zoom",
       "description": "Gracefully stop the active Harvest session and scale it to zero. A manually started container is stopped only when it uses the configured known container name and can therefore be safely adopted. If the MCP server cannot prove ownership, this returns status=not_owned and does not pretend the bot left.",
       "inputSchema": {
         "type": "object",
