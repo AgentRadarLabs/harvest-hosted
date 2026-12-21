@@ -38,6 +38,12 @@ try {
 
   // 1. No folder yet: ask the user. A failed first sync keeps the folder pending, never saved; a retry resumes.
   assert.equal((await syncCallNotes({ fetchPage, path: statePath })).status, 'no_folder');
+  const offPath = join(work, 'off.json');
+  pages = { '': new CallNotesError('call_notes_access_off') };
+  await assert.rejects(syncCallNotes({ fetchPage, folder, path: offPath }), /call_notes_access_off/);
+  assert.equal(readState(offPath).pending_folder, resolve(folder), 'a rejected first page keeps the folder pending');
+  pages = {};
+  assert.equal((await syncCallNotes({ fetchPage, path: offPath })).folder, resolve(folder), 'the retry without folder resumes it');
   pages = { '': ok([note(1), note(2)], 'p1', true), p1: new CallNotesError('call_notes_unavailable') };
   await assert.rejects(syncCallNotes({ fetchPage, folder, path: statePath }), /call_notes_unavailable/);
   let state = readState(statePath);

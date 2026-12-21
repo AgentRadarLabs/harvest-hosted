@@ -31147,6 +31147,7 @@ async function syncCallNotes({ fetchPage, folder, path = statePath() }) {
     if (target !== state.folder && target !== state.pending_folder) {
       delete state.folder;
       Object.assign(state, { pending_folder: target, cursor: void 0, files: {} });
+      writeState(state, path);
     }
   } else if (!target && state.pending_folder) {
     target = state.pending_folder;

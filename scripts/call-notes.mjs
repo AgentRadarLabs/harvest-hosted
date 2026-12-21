@@ -78,6 +78,8 @@ export async function syncCallNotes({ fetchPage, folder, path = statePath() }) {
     if (target !== state.folder && target !== state.pending_folder) {
       delete state.folder;
       Object.assign(state, { pending_folder: target, cursor: undefined, files: {} });
+      // Kept even when the first page fails (e.g. access still off): the retry without folder resumes it.
+      writeState(state, path);
     }
   } else if (!target && state.pending_folder) {
     target = state.pending_folder;
