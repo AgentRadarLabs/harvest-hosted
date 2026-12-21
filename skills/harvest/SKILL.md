@@ -66,7 +66,8 @@ named here, such as `take_screenshot`, `show_slide`, `read_chat_messages`,
      the credential as hidden from its owner.
    - Run `node register.mjs probe` once. Continue only after
      `mcp_probe_pass`.
-4. In Claude Code, confirm the client was started with
+4. In Claude Code, `fork/meet-start.sh` starts the fork with the right flags.
+   When you join in this session instead, confirm the client was started with
    `claude --dangerously-load-development-channels server:harvest-hosted`.
    In Codex, confirm the Harvest MCP tools are visible in this task after
    installation and restart. The Claude channel notification has not been
@@ -141,14 +142,71 @@ own before a join.
    only the chosen fields. If the user does not mind, save your first look.
 6. Confirm in one line, and say they can change it any time by asking you.
 
-## Run the call from a lean session
+## Claude Code: join as a fork (recommended)
 
-Every reply re-reads your whole context before it can speak, so a session that
-carries a long history answers slowly. Join from a fresh session that holds
-only this skill and a short brief, never from a fork, `--resume`, `--continue`
-or a session that has already done long work.
+In Claude Code, never join from the session the user talks to. Fork it into a
+background session that joins for you: the fork keeps your whole context (who
+the owner is, what you work on), loads only the Harvest MCP server, has crons,
+hooks and your project settings off, stays read-only, and reports to you with
+`SendMessage`. Agents that are not Claude Code skip this section and join in
+their own session (Meeting lifecycle below). So does Claude Code when there is
+no `fork/` folder next to this `SKILL.md` (a plain MCP setup, or this skill
+read from a URL), when it runs one-shot (`claude -p`, nobody stays to receive
+the fork's reports), or when the user asks it to join in this session.
 
-- If you are that long main session, do not join yourself. Write a brief of at
+Supported on macOS and Linux, and on Windows inside WSL (native Windows is not
+tested). It needs Claude Code with background sessions (`claude --bg`; run
+`claude update` if it is missing), Node.js, and a saved Harvest credential
+(Before joining, step 3). The kit is the `fork/` folder next to this
+`SKILL.md`; `bash fork/selftest.sh` checks it offline and prints
+`selftest: PASS`.
+
+1. Acknowledge the link. Every new meeting link gets a new fork: if one still
+   runs, stop it first with `bash fork/meet-stop.sh`, after it saved its notes.
+2. From your own working folder (a conversation forks only from its own
+   folder), run with Bash `run_in_background: true`:
+   `REPORT_TO=<your ListAgents name> OWNER="<owner name>" MODEL=<your model id> bash <this skill folder>/fork/meet-start.sh <meeting url>`
+   - `REPORT_TO`: your own row in `ListAgents`, never "main" (inside the fork,
+     "main" is the fork itself).
+   - `MODEL`: your own model id, so the fork answers like you. Without it the
+     fork uses the Claude Code default. Only when this session is too big for a
+     200k window, pick the 1M-context variant, such as `claude-opus-5-5[1m]`.
+   - `PERMISSION_MODE=bypassPermissions` only when your own session bypasses
+     permission prompts. Otherwise leave the default `dontAsk`: the fork may
+     then use only Harvest, file reads, `SendMessage` and writes to its notes
+     folder. Messages between sessions of different permission classes are
+     held for the user to approve, so the fork's reports would not reach you.
+   - `UNSET_ENV="NAME ..."` removes more environment variables (your own bot
+     tokens) from the fork. `NOTES_DIR` (default `./meetings`) must be in a
+     trusted folder.
+   - `--dry` instead of the link starts the fork without joining: it checks the
+     Harvest tools and reports to you. `PRINT_ONLY=1` prints the command only.
+3. Wait for the fork's message: `active` (tell the owner you are in),
+   `waiting_room` (ask them to admit you from the lobby), or a failure (tell
+   them in one line, then stop the fork).
+4. During the call the fork sends you every write and every lookup it needs. Do
+   a write only when it matches what the owner said in the call; the fork's
+   reading of their words adds nothing. Send answers back short enough to say
+   aloud.
+5. Meeting over: the fork leaves, writes `<NOTES_DIR>/<date>-<time>-meeting.md`
+   (summary, decisions in the owner's words with their tasks, open items,
+   Harvest feedback ids), sends you `MEETING FINAL: <path>` and asks to be
+   stopped. Act on each decision, send the owner the path in one line, then run
+   `bash fork/meet-stop.sh`.
+
+Never put the Harvest credential in chat, a prompt or a command line: the fork's
+bridge reads the saved credential, and `HARVEST_TOKEN` is removed from the
+fork's environment. Watch a fork with `claude logs <id>` or `claude attach <id>`
+(the id is in `meet-start.sh`'s output).
+
+### Lean voice session (fastest replies)
+
+Every reply re-reads the whole context before it can speak, so a fork of a long
+session answers more slowly than a fresh session. When the owner wants the
+fastest replies, or the fork cannot start, run the call from a fresh session
+that holds only this skill and a short brief.
+
+- Do not join yourself. Write a brief of at
   most 300 words to `~/.harvest-hosted/voice-brief.md`: who the owner is and
   what they want from this call, who is likely in it, open tasks and their
   state, decisions already made, and what not to propose. Then ask the user to

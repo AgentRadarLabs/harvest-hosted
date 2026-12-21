@@ -153,6 +153,7 @@ const packedFiles = packResult[0]?.files?.map((file) => file.path).sort() || [];
 const expectedPackedFiles = [
   'LICENSE', 'README.md', 'SECURITY.md', 'package.json', 'scripts/install.mjs', 'scripts/launch-claude.mjs',
   'plugin.json', 'mcp.json', 'skills/harvest/SKILL.md',
+  ...['meet-start.sh', 'meet-stop.sh', 'selftest.sh', 'fork-brief.md', 'fork-settings.json'].map((f) => `skills/harvest/fork/${f}`),
   'scripts/channel-bridge.bundle.mjs', 'scripts/mcp-headers.mjs',
   'scripts/api-client.mjs',
   'scripts/register.mjs',

@@ -12,11 +12,18 @@ const sourcePath = resolve(repositoryRoot, 'skills', 'harvest', 'SKILL.md');
 const registrationSourcePath = resolve(repositoryRoot, 'scripts', 'register.mjs');
 const mcpHeadersSourcePath = resolve(repositoryRoot, 'scripts', 'mcp-headers.mjs');
 const bridgeSourcePath = resolve(repositoryRoot, 'scripts', 'channel-bridge.bundle.mjs');
+// Claude Code only: the kit that forks the main session into a background meeting session (SKILL.md "join as a fork").
+const FORK_KIT_FILES = ['meet-start.sh', 'meet-stop.sh', 'selftest.sh', 'fork-brief.md', 'fork-settings.json'];
 // Exact SHA-256 values of files installed by published releases (0.2.5 on), not Git history.
 const KNOWN_INSTALLED_SHA256 = {
   'SKILL.md': ['67a394a5310d21357219c1a246f37af6528618c68eca2b33ed16d6efb919d354', 'a57b5b5637bfea0bfca8dad3b95e33602430c47789bb8b1519da497b3e063703', '04b5597f7baae992efeae7456a0fefea1b2de4a027f46b4bdf246c5d1ceae915', 'fd5571eddba6ba6fd7d4673f698c85946a48287154815feeff1666bff2fd639d', '733a47932e368148389b628d5adc872a0afa6f864b949d099feb169de0ea4b73', '858410dcb72057872d88760c099775abf66c1c7326d86ca1350c8928e338e111', '18188ca11ef43b20b75475a3f2da9a6a57fc09db234ff98aaed5e74eb14709f2', '9404fde261e49dcdec73dce83337c631db505f953c277a84d9873e0402141657', '48b3fe4d43883ebe173d47dd00397a0b0bd445783a29477b8be8023ac8d8c723', '7b26ce2e4c9847587e84e641a561ad540862d33091bc64ebe6d16d84a17ec275', 'dac1ac72a196a12b33cbb07b3625ed633c57ca9c6eded79ec6cc3dbdd80c98cc', 'c14dd965b15aa8f977edd603ea4f864ac74a18d6f38e689a521fa624cd3424e1', 'f10d3a26ddea42f9163bf5cdfb3cc4e7c47ec3844ef6808227aa8b499d69cbc7', '3912dcce4c28ef2fe69fc5a725acbd0a10fa6dcd052819e91ec10a818f34cf5a', '8c9c5429cfda0f6e3f10d58e5986a68d0a20f9e2ffb6a78b1fa634d1eac06a28', '8e1b747bc62022a284319251ae777abfc9abb886f05259811ff8ec833e5d5ca4'],
   'register.mjs': ['da59b75822b96eed4d6195e38d6a0b927c3cde063e354ca7630d85f1597d3bf5'],
   'mcp-headers.mjs': ['a043ea14ad3f1cfa3e4ccae8ccc28f2fec8b7d15ae9b878fdc3ec98203657751'],
+  'meet-start.sh': [],
+  'meet-stop.sh': [],
+  'selftest.sh': [],
+  'fork-brief.md': [],
+  'fork-settings.json': [],
   'channel-bridge.mjs': [
     '7974ad5893df1bf55d94715d921e3b61834bf2dedbb644cf83d4123c159706d5',
     '297702a654f7deba15584566ae770885bf915eb8803a495588187949fb8a5048',
@@ -94,6 +101,8 @@ installFiles(targetDirectory, [
   [mcpHeadersTargetPath, mcpHeadersSource],
   [bridgeTargetPath, bridgeSource],
   ...(runtime === 'claude-code' ? [[resolve(targetDirectory, '.claude-plugin', 'plugin.json'), CLAUDE_TURN_END_PLUGIN]] : []),
+  ...(runtime === 'claude-code' ? FORK_KIT_FILES.map((name) => [resolve(targetDirectory, 'fork', name),
+    readFileSync(resolve(repositoryRoot, 'skills', 'harvest', 'fork', name), 'utf8')]) : []),
 ], upgrade);
 if (runtime === 'claude-code') configureClaudeMcp(bridgeTargetPath);
 if (runtime === 'codex') configureCodexMcp(bridgeTargetPath);
