@@ -55,12 +55,15 @@ try {
   writeFileSync(resolve(out, `harvest-skill-${version}.md`), skill);
   const record = { commit: git('rev-parse', 'HEAD'), bundle_sha256: sha256(bridge), skill_sha256: sha256(skill),
     tarball_sha256: sha256(readFileSync(tarball)) };
+  // Other installed skill files: their hashes go to install.mjs too, so a later release can --upgrade them.
+  const installed = Object.fromEntries(pkg.files.filter((file) => file.startsWith('skills/harvest/fork/'))
+    .map((file) => [file.split('/').pop(), sha256(readFileSync(resolve(staged, file)))]));
   writeFileSync(resolve(out, 'harvest-hosted.json'), `${JSON.stringify({
     version, tarball: tarballUrl, sha256: record.tarball_sha256, minimum: releases.minimum }, null, 2)}\n`);
 
   releases.releases[version] = record;
   writeFileSync(releasesPath, `${JSON.stringify(releases, null, 2)}\n`);
-  rememberInstalled(record);
+  rememberInstalled(record, installed);
   writeFileSync(resolve(root, 'README.md'), pinReadme(readFileSync(resolve(root, 'README.md'), 'utf8')));
   console.log(JSON.stringify({ version, out, ...record }, null, 2));
 } finally {
@@ -71,14 +74,20 @@ function pinReadme(text) {
   return text.replaceAll(/https:\/\/tryharvest\.ai\/client[-/]harvest-hosted-\d+\.\d+\.\d+\.tgz/g, tarballUrl);
 }
 
-/** Appends this release's installed SKILL.md and bridge hashes to KNOWN_INSTALLED_SHA256 in install.mjs. */
-function rememberInstalled({ skill_sha256: skill, bundle_sha256: bridge }) {
+/** Appends this release's installed file hashes to KNOWN_INSTALLED_SHA256 in install.mjs. */
+function rememberInstalled({ skill_sha256: skill, bundle_sha256: bridge }, others) {
   const path = resolve(root, 'scripts', 'install.mjs');
-  const text = readFileSync(path, 'utf8');
-  const next = text
+  let next = readFileSync(path, 'utf8')
     .replace(/('SKILL\.md': \[[^\]]*?)\]/, `$1, '${skill}']`)
     .replace(/('channel-bridge\.mjs': \[[^\]]*?)(\n  \])/, `$1\n    '${bridge}',$2`);
   if (!next.includes(`'${skill}'`) || !next.includes(`'${bridge}',`)) fail('could not update KNOWN_INSTALLED_SHA256');
+  for (const [name, hash] of Object.entries(others)) {
+    const key = `'${name.replaceAll('.', '\\.')}': \\[`;
+    const list = new RegExp(`(${key})([^\\]]*)\\]`);
+    if (!list.test(next)) fail(`install.mjs KNOWN_INSTALLED_SHA256 has no entry for ${name}`);
+    next = next.replace(list, (whole, head, items) => (items.includes(hash) ? whole
+      : `${head}${items.trim() ? `${items}, ` : ''}'${hash}']`));
+  }
   writeFileSync(path, next);
 }
 

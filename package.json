@@ -17,6 +17,11 @@
     "plugin.json",
     "mcp.json",
     "skills/harvest/SKILL.md",
+    "skills/harvest/fork/meet-start.sh",
+    "skills/harvest/fork/meet-stop.sh",
+    "skills/harvest/fork/selftest.sh",
+    "skills/harvest/fork/fork-brief.md",
+    "skills/harvest/fork/fork-settings.json",
     "scripts/channel-bridge.bundle.mjs",
     "scripts/api-client.mjs",
     "scripts/install.mjs",
@@ -27,7 +32,7 @@
   "scripts": {
     "build:bridge": "node scripts/build-channel-bridge.mjs",
     "prepack": "npm run build:bridge",
-    "test": "npm run build:bridge && node scripts/verify-public-tree.mjs && node scripts/verify-api-client.mjs && node scripts/verify-registration.mjs && node scripts/verify-bridge-reconnect.mjs && node scripts/verify-bridge-unanswered.mjs && node scripts/verify-bridge-turn-end.mjs && node scripts/verify-lean-tools.mjs && node scripts/verify-auto-update.mjs && node scripts/verify-release.mjs && node scripts/verify-bridge-credentials.mjs && node scripts/verify-channel-delivery.mjs && node scripts/verify-claude-install.mjs && node scripts/verify-codex-install.mjs && node scripts/verify-claude-launcher.mjs"
+    "test": "npm run build:bridge && node scripts/verify-public-tree.mjs && node scripts/verify-api-client.mjs && node scripts/verify-registration.mjs && node scripts/verify-bridge-reconnect.mjs && node scripts/verify-bridge-unanswered.mjs && node scripts/verify-bridge-turn-end.mjs && node scripts/verify-lean-tools.mjs && node scripts/verify-auto-update.mjs && node scripts/verify-release.mjs && node scripts/verify-bridge-credentials.mjs && node scripts/verify-channel-delivery.mjs && node scripts/verify-claude-install.mjs && node scripts/verify-codex-install.mjs && node scripts/verify-claude-launcher.mjs && node scripts/verify-fork-kit.mjs"
   },
   "engines": {
     "node": ">=18"

@@ -345,6 +345,24 @@ marketplace installs tools and the skill; plugin installation alone does not
 prove Channels scope. Use the existing user-scoped installer and launcher for
 the verified `server:harvest-hosted` Channels route.
 
+#### Join as a fork (recommended for Claude Code)
+
+The Claude Code install also puts a small kit in `~/.claude/skills/harvest/fork/`.
+When you send your agent a meeting link, it does not join from the session you
+talk to: `fork/meet-start.sh` forks that session (`claude --bg --resume <id>
+--fork-session`) into a background session that keeps the whole context, loads
+only the Harvest MCP server, runs with crons, hooks and project settings off,
+stays read-only, and sends every write request, its join state and a final
+notes file (`MEETING FINAL: <path>`) back to your main session. `fork/meet-stop.sh`
+stops it, and `bash fork/selftest.sh` checks the kit offline. The skill's
+"Claude Code: join as a fork" section is the full drill.
+
+Supported: macOS and Linux, and Windows inside WSL; native Windows is not tested
+yet. Needs Claude Code with `claude --bg` and a saved Harvest credential.
+
+This pattern and its isolation and read-only rules come from Vadym's
+`harvest-meeting-agent` skill. Thank you, Vadym.
+
 ### Codex
 
 ```sh

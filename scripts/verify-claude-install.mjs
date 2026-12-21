@@ -49,6 +49,11 @@ try {
   requireFile(join(target, 'register.mjs'));
   requireFile(helperPath);
   requireFile(bridgePath);
+  for (const file of ['meet-start.sh', 'meet-stop.sh', 'selftest.sh', 'fork-brief.md', 'fork-settings.json']) {
+    if (readFileSync(join(target, 'fork', file), 'utf8') !== readFileSync(join(root, 'skills', 'harvest', 'fork', file), 'utf8')) {
+      throw new Error(`installed fork kit file differs: ${file}`);
+    }
+  }
   // HAR-605: the skill folder is a skills-directory plugin whose Stop hook calls the bridge's turn_ended.
   const plugin = JSON.parse(readFileSync(join(target, '.claude-plugin', 'plugin.json'), 'utf8'));
   if (JSON.stringify(plugin.hooks) !== JSON.stringify({ Stop: [{ hooks: [{
