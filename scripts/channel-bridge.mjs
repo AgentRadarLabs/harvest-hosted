@@ -13,6 +13,7 @@ import { resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { CALL_NOTES_TOOL, savedNotesFolder, syncCallNotes } from './call-notes.mjs';
 import { compactChannelEvent } from './channel-events.mjs';
 import CORE from './core-tools.json' with { type: 'json' };
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
@@ -30,6 +31,9 @@ const MORE_TOOL = 'harvest_more';
 // HAR-605: the Claude Code Stop hook calls this after every turn (see install.mjs). The bridge answers at once and,
 // in a meeting, tells Harvest the newest line it pushed, so a turn that ended without a speak stops the fillers.
 const TURN_ENDED_TOOL = 'turn_ended';
+// HAR-692: mirror finished calls into the user's chosen folder: on demand, at start and every few minutes.
+const SYNC_NOTES_TOOL = 'sync_call_notes';
+const NOTES_SYNC_INTERVAL_MS = 5 * 60_000;
 const options = parseOptions(process.argv.slice(2));
 const token = await readToken(options.tokenEnv);
 const local = new Server(
@@ -62,13 +66,14 @@ let closing = false;
 let remote;
 let remoteReady;
 let releaseRead;
+let notesSync;
 
 local.onerror = (error) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error.message}\n`);
 };
 
 // Answered locally: listing tools never touches the network or starts the remote session.
-local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...CORE.tools, moreTool(), turnEndedTool()] }));
+local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...CORE.tools, syncNotesTool(), moreTool(), turnEndedTool()] }));
 
 local.setRequestHandler(CallToolRequestSchema, async (request) => {
   let { name, arguments: args } = request.params;
@@ -78,6 +83,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
     ({ tool: name, arguments: args } = args);
   }
   if (name === TURN_ENDED_TOOL) return turnEnded(args);
+  if (name === SYNC_NOTES_TOOL) return localToolResult(await syncNotes(args?.folder));
   // The first real call connects and reads the published release; nothing touches the network before it.
   if (!releaseRead) {
     ensureRemote().catch(() => undefined);
@@ -172,7 +178,7 @@ async function remoteRequest(operation) {
 
 /** harvest_more without arguments: the named tool's description and input schema. */
 async function describeTool(name) {
-  const bridgeTools = [turnEndedTool(), ...['open_participant_page', 'close_participant_page'].map(participantPageTool)];
+  const bridgeTools = [turnEndedTool(), syncNotesTool(), ...['open_participant_page', 'close_participant_page'].map(participantPageTool)];
   let tool = [...CORE.tools, ...bridgeTools].find((entry) => entry.name === name);
   if (!tool) {
     const { tools } = await remoteRequest((client) => client.listTools(undefined, { timeout: REMOTE_TIMEOUT_MS }));
@@ -320,6 +326,48 @@ function turnEnded(args) {
       .catch((error) => log(`turn_ended failed: ${error.message}`));
   }
   return { content: [{ type: 'text', text: '{}' }] };
+}
+
+/** One sync at a time; a request for another folder waits for the running one, then starts its own. */
+async function syncNotes(folder) {
+  while (notesSync) await notesSync.catch(() => undefined);
+  notesSync = syncCallNotes({
+    folder,
+    fetchPage: async (args) => {
+      const result = await remoteRequest((client) => client.callTool({ name: CALL_NOTES_TOOL, arguments: { ...args, limit: 10 } },
+        undefined, { timeout: 120_000 }));
+      if (result?.structuredContent) return result.structuredContent;
+      const text = result?.content?.find((part) => part.type === 'text')?.text ?? '';
+      try { return JSON.parse(text); } catch { return { status: 'failed', reason: text.slice(0, 200) || 'no answer' }; }
+    },
+  }).finally(() => { notesSync = undefined; });
+  return notesSync;
+}
+
+function autoSyncNotes() {
+  if (inMeeting || notesSync || closing || !savedNotesFolder()) return;
+  syncNotes().then(
+    (result) => { if (result.written) log(`call notes: ${result.written} written to ${result.folder}`); },
+    (error) => log(`call notes sync failed: ${error.message}`),
+  );
+}
+
+function syncNotesTool() {
+  return {
+    name: SYNC_NOTES_TOOL,
+    description: "Copy the user's finished Harvest calls (Meet, Zoom, recorder-only) into a local folder: one Markdown file per call "
+      + 'with summary, action items and full transcript. Pass folder once to choose it (earlier calls are copied in too); '
+      + 'after that Harvest syncs by itself every few minutes while you run. Call it without folder when the user says '
+      + '"sync my calls". Read the files in that folder to answer questions about past calls.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        folder: { type: 'string', minLength: 1, maxLength: 1024, description: 'Folder for the call notes, e.g. ~/notes/calls. Omit to use the saved one.' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: 'Sync Call Notes', idempotentHint: true, openWorldHint: true },
+  };
 }
 
 function turnEndedTool() {
@@ -476,6 +524,9 @@ process.once('SIGTERM', () => { void close().finally(() => process.exit(0)); });
 try {
   // Answer initialize at once; the remote connect never blocks the local MCP session.
   await local.connect(new StdioServerTransport());
+  // Opt-in: nothing touches the network here unless the user chose a notes folder.
+  setTimeout(autoSyncNotes, 5_000).unref();
+  setInterval(autoSyncNotes, NOTES_SYNC_INTERVAL_MS).unref();
 } catch (error) {
   await close();
   fail(error instanceof Error ? error.message : 'Harvest channel bridge failed');

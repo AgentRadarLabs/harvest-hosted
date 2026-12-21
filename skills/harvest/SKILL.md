@@ -142,6 +142,25 @@ own before a join.
    only the chosen fields. If the user does not mind, save your first look.
 6. Confirm in one line, and say they can change it any time by asking you.
 
+## Call notes in a folder
+
+Harvest can keep one Markdown file per finished call (summary, action items,
+chapters, full transcript) in a local folder, for Meet, Zoom and recorder-only
+calls.
+
+- During setup, ask the user once which folder their call notes should go to
+  (a notes folder or a folder in a repo). Then call `sync_call_notes` with
+  `{ "folder": "<path>" }`. It saves the folder and copies in every earlier
+  call. Tell the user how many calls it wrote.
+- After that the Harvest client syncs by itself at start and every 5 minutes
+  while you run, so a call shows up a few minutes after its summary is ready.
+- "Sync my calls": call `sync_call_notes` with no arguments.
+- To answer a question about a past call, read the files in that folder first
+  (names start with the date). Cite the file and the transcript time.
+- Without this client (Cursor, Gemini CLI and others): call `get_call_notes`
+  and write each `markdown` to `<folder>/<filename>`. Pass `next_cursor` back
+  until `has_more` is false, and save the last `next_cursor` for the next sync.
+
 ## Claude Code: join as a fork (recommended)
 
 In Claude Code, never join from the session the user talks to. Fork it into a
