@@ -89,7 +89,8 @@ rule_path="$(sed -E 's#^([A-Za-z]):/#/\1/#' <<<"$NOTES")"   # permission rules: 
 [ "$PERMISSION_MODE" = dontAsk ] && args+=(--allowedTools "mcp__harvest-hosted__*,ToolSearch,Read,Glob,Grep,ListAgents,SendMessage,Agent,Write(/$rule_path/**),Edit(/$rule_path/**)")
 case "$NOTES/" in "$W"/*) ;; *) args+=(--add-dir "$NOTES") ;; esac
 # Older Claude Code has no system prompt snapshot, so nothing to turn off there.
-if claude --help 2>/dev/null | grep -q -- --system-prompt-snapshot; then args+=(--system-prompt-snapshot off); fi
+cli_help="$(claude --help 2>/dev/null || true)"
+if grep -q -- --system-prompt-snapshot <<<"$cli_help"; then args+=(--system-prompt-snapshot off); fi
 args+=(--effort "${EFFORT:-low}")   # last: --allowedTools and --add-dir take several values and would eat the prompt
 FIRST="$brief
 
@@ -100,7 +101,7 @@ if [ "${PRINT_ONLY:-0}" = 1 ]; then
 fi
 
 for c in claude node; do command -v "$c" >/dev/null || { echo "$c not on PATH" >&2; exit 1; }; done
-claude --help 2>/dev/null | grep -q -- '--bg' || { echo "this Claude Code has no background sessions (--bg): run 'claude update'" >&2; exit 1; }
+grep -q -- '--bg' <<<"$cli_help" || { echo "this Claude Code has no background sessions (--bg): run 'claude update'" >&2; exit 1; }
 BRIDGE="${HARVEST_BRIDGE:-}"
 for b in "$D/../channel-bridge.mjs" "$D/../../../scripts/channel-bridge.bundle.mjs"; do [ -n "$BRIDGE" ] || { [ -f "$b" ] && BRIDGE="$b"; }; done
 [ -f "$BRIDGE" ] || { echo "Harvest bridge not found next to the skill: reinstall Harvest" >&2; exit 1; }

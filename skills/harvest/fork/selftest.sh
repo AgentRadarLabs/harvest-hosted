@@ -33,6 +33,7 @@ expect_reject SESSION_NAME='x;y'
 expect_reject REPORT_TO=
 expect_reject REPORT_TO=main
 expect_reject CLAUDE_CODE_SESSION_ID=
+# shellcheck disable=SC2016  # the literal $(id) is the attack being refused
 expect_reject OWNER='a$(id)'
 expect_reject MODEL='opus;id'
 expect_reject UNSET_ENV='OK BAD;NAME'
