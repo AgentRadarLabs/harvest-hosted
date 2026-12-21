@@ -142,6 +142,37 @@ own before a join.
    only the chosen fields. If the user does not mind, save your first look.
 6. Confirm in one line, and say they can change it any time by asking you.
 
+## Call notes in a folder
+
+Skip this section unless your tools include `sync_call_notes` (or, without the
+Harvest client, `get_call_notes`). It is listed only where Harvest offers it.
+
+Harvest can keep one Markdown file per finished call (summary, action items,
+chapters, full transcript) in a local folder, for Meet, Zoom and recorder-only
+calls. It is off until the user asks for it.
+
+- Offer it once during setup. If the user wants it, ask which folder. Do not
+  use a folder inside a git repository: transcripts are private and must not
+  be committed. Then call `sync_call_notes` with `{ "folder": "<path>" }`. It
+  copies in every earlier call; the folder is kept once that first sync works.
+- The first time, Harvest may answer `call_notes_access_off`. Ask the user if
+  this agent may read their call transcripts. Only on a clear yes, call
+  `set_call_notes_access` with `{ "enabled": true }` through `harvest_more`,
+  then `sync_call_notes` again. When they want it stopped, send
+  `{ "enabled": false }`.
+- After that the client syncs by itself while you run. "Sync my calls": call
+  `sync_call_notes` with no arguments.
+- Files the user edited are never overwritten. A newer version lands next to
+  the edited file as `<name>.harvest-update.md`.
+- To answer a question about a past call, read the files in that folder first
+  (names start with the date). Cite the file and the transcript time.
+- Without the Harvest client (Cursor, Gemini CLI and others): call
+  `get_call_notes` (summary-only, at most 50,000 characters a page; pass
+  `include_transcript: true` for transcripts). Write each `markdown` to
+  `<folder>/<filename>`, delete the file when a note says `deleted: true`, and
+  pass `next_cursor` back until `has_more` is false. Save the last
+  `next_cursor` for the next sync.
+
 ## Claude Code: join as a fork (recommended)
 
 In Claude Code, never join from the session the user talks to. Fork it into a
