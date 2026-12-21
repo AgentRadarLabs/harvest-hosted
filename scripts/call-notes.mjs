@@ -135,6 +135,7 @@ function applyNote(folder, files, note, counts) {
   }
   const outcome = writeIfOurs(folder, note.filename, note.markdown, sha, current?.sha);
   if (outcome === 'unchanged') { counts.unchanged += 1; files[note.id] = { file: note.filename, sha }; return; }
+  if (outcome === 'not_a_file') { counts.skipped += 1; if (current) files[note.id] = current; return; }
   if (outcome === 'written') {
     counts.written += 1;
     files[note.id] = { file: note.filename, sha };
@@ -158,7 +159,7 @@ function applyNote(folder, files, note, counts) {
 function writeIfOurs(folder, name, text, sha, ourSha) {
   const target = join(folder, name);
   const stat = lstatOrNull(target);
-  if (stat && !stat.isFile()) return 'refused'; // never follow or replace a symlink or directory
+  if (stat && !stat.isFile()) return 'not_a_file'; // never follow or replace a symlink or directory
   if (stat) {
     const existing = hash(readFileSync(target));
     if (existing === sha) return 'unchanged';
