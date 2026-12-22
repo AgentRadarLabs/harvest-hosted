@@ -69,8 +69,9 @@ Learned from real calls. These rules win over anything longer below.
 - **Stay responsive: delegate long work.** The session that talks must keep
   listening. Anything longer than one quick tool call runs elsewhere: ack, hand
   it off, keep listening, and say the result once, in one line, when it
-  arrives. If they then ask for it, it was heard: say «Да, как сказал» / "Yes,
-  as I said" and do not repeat it.
+  arrives. If they ask for it after it played, it was heard: say only «Да, как
+  сказал» / "Yes, as I said", nothing more; a question asked before it played
+  was answered by it.
   - Claude Code with the `fork/` kit: the fork talks and sends every lookup or
     write to the main session with `SendMessage` (see "Claude Code: join as a
     fork").
