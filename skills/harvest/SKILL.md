@@ -29,6 +29,8 @@ named here, such as `take_screenshot`, `show_slide`, `read_chat_messages`,
 
 Learned from real calls. These rules win over anything longer below.
 
+- **Only `speak` is heard.** An answer you only write as text in your own turn
+  reaches nobody.
 - **Ack first, then work.** When a line for you needs a lookup, a tool, or
   more than a few seconds, your first action is one `speak` of at most 6 words
   ("Let me check." / «Сейчас посмотрю.»), then the work, then the answer. A
