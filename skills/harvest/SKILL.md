@@ -257,17 +257,23 @@ tested). It needs Claude Code with background sessions (`claude --bg`; run
    | -- | -- | -- |
    | `JOB j1 read` or `JOB j1 write` | fork | the exact task, the expected time, the owner's words for a write |
    | `RESULT j1 ok` or `RESULT j1 failed` | you | at most 2 sentences to say aloud, plus the source |
+   | `RESULT j1 cancelled` | you | only after `CANCEL j1`: what you had already changed, or "nothing changed" |
    | `NEWS now`, `NEWS when_idle` or `NEWS if_asked` | you | one sentence the owner should hear in the call, when it is no answer to a job |
    | `CANCEL j1` | fork | the room no longer needs it |
    | `MEETING FINAL: <path>` | fork | the decisions list (step 5) |
 
-   - Always answer a `JOB` with one `RESULT`, `failed` with the reason too. Give
-     a lookup longer than about 30 s to a background subagent, so you stay free
-     for the next message.
+   - Every `JOB` gets exactly one `RESULT`: `ok`, `failed` with the reason, or
+     `cancelled` after a `CANCEL`. Give a lookup longer than about 30 s to a
+     background subagent, so you stay free for the next message.
    - Do a `write` only when it matches the owner's own words in the message; the
      fork's reading of them adds nothing. Send `RESULT ok` only after the write
      is confirmed.
-   - On `CANCEL`, stop the work and tell the fork what you already changed.
+   - On `CANCEL`, stop the work, undo nothing on your own, and send
+     `RESULT j1 cancelled`. If your `ok` or `failed` had already gone out, send
+     nothing more.
+   - "Working…" on the tile and results that wait for a free room need
+     `HARVEST_AGENT_JOBS` on the Harvest server. Without it `speak` has no `job`
+     and the fork says a result as an ordinary line; the messages are the same.
 5. Meeting over: the fork leaves, writes `<NOTES_DIR>/<date>-<time>-meeting.md`
    (summary, decisions in the owner's words with their tasks, open items,
    Harvest feedback ids), sends you `MEETING FINAL: <path>` and asks to be

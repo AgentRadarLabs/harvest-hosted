@@ -47,7 +47,7 @@ has '--setting-sources user --settings' "project settings not dropped"
 has '--dangerously-load-development-channels server:harvest-hosted' "no Harvest channel"
 has '-u HARVEST_TOKEN' "credential env reaches the fork"
 has 'FORK of test-main (session 00000000-0000-0000-0000-000000000000)' "brief does not name the main session"
-for m in 'JOB j1 read' 'JOB j1 write' 'RESULT j1 ok' 'RESULT j1 failed' 'NEWS now' 'NEWS when_idle' 'NEWS if_asked' 'CANCEL j1' 'MEETING FINAL: '; do
+for m in 'JOB j1 read' 'JOB j1 write' 'RESULT j1 ok' 'RESULT j1 failed' 'RESULT j1 cancelled' 'NEWS now' 'NEWS when_idle' 'NEWS if_asked' 'CANCEL j1' 'MEETING FINAL: '; do
   has "$m" "brief lacks the message '$m'"
   grep -qF -- "$m" ../SKILL.md || bad "SKILL.md lacks the message '$m'"
 done
