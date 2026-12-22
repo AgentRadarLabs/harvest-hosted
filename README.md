@@ -352,8 +352,15 @@ When you send your agent a meeting link, it does not join from the session you
 talk to: `fork/meet-start.sh` forks that session (`claude --bg --resume <id>
 --fork-session`) into a background session that keeps the whole context, loads
 only the Harvest MCP server, runs with crons, hooks and project settings off,
-stays read-only, and sends every write request, its join state and a final
-notes file (`MEETING FINAL: <path>`) back to your main session. `fork/meet-stop.sh`
+stays read-only, and sends its join state and a final notes file
+(`MEETING FINAL: <path>`) back to your main session. Every write and every longer
+lookup goes to the main session as a `JOB` message and comes back as a `RESULT`;
+the main session can also send `NEWS`, and the fork can `CANCEL` a job. While a
+job is open the meeting tile shows "Working…", and the result waits until the room
+is free (needs `HARVEST_AGENT_JOBS` on the gateway and the body; without it the
+messages work the same and the tile shows nothing). With all hooks off the fork calls
+`turn_ended` itself when it decides not to answer, which stops the waiting sounds
+only where the gateway runs with `HARVEST_PUSH_TURN_END=true`. `fork/meet-stop.sh`
 stops it, and `bash fork/selftest.sh` checks the kit offline. The skill's
 "Claude Code: join as a fork" section is the full drill.
 

@@ -73,9 +73,16 @@ Learned from real calls. These rules win over anything longer below.
   arrives. If they ask for it after it played, it was heard: say only «Да, как
   сказал» / "Yes, as I said", nothing more; a question asked before it played
   was answered by it.
-  - Claude Code with the `fork/` kit: the fork talks and sends every lookup or
-    write to the main session with `SendMessage` (see "Claude Code: join as a
-    fork").
+  - Show it on the tile: `speak` the ack with `job: {id: "j1", state: "start",
+    eta_s: 60}` and later the result with the same id and `state: "done"`.
+    Harvest shows "Working…" meanwhile and holds the result until the room is
+    free, in a group with your hand raised; newer talk does not supersede it.
+    `accepted` with `held_hand_raised` means it waits: do not resend it. Close
+    a job you will not finish with `update_job` (`job_id`, `state: "cancelled"`
+    or `"failed"`). At most 3 open jobs.
+  - Claude Code with the `fork/` kit: the fork talks and sends every write and
+    every lookup longer than one quick read to the main session as a `JOB` (see
+    "Claude Code: join as a fork").
   - Claude Code without a fork: start a background subagent (Agent tool,
     `run_in_background: true`) with the exact task, the context it needs, and
     "answer in at most 2 sentences, with the source".
@@ -206,8 +213,9 @@ In Claude Code, never join from the session the user talks to. Fork it into a
 background session that joins for you: the fork keeps your whole context (who
 the owner is, what you work on), loads only the Harvest MCP server, has crons,
 hooks and your project settings off, stays read-only, and reports to you with
-`SendMessage`. Agents that are not Claude Code skip this section and join in
-their own session (Meeting lifecycle below). So does Claude Code when there is
+`SendMessage`. With hooks off, Harvest's own Stop hook does not run either, so
+the fork calls `turn_ended` itself when it decides not to answer. Agents that
+are not Claude Code skip this section and join in their own session (Meeting lifecycle below). So does Claude Code when there is
 no `fork/` folder next to this `SKILL.md` (a plain MCP setup, or this skill
 read from a URL), when it runs one-shot (`claude -p`, nobody stays to receive
 the fork's reports), or when the user asks it to join in this session.
@@ -242,10 +250,24 @@ tested). It needs Claude Code with background sessions (`claude --bg`; run
 3. Wait for the fork's message: `active` (tell the owner you are in),
    `waiting_room` (ask them to admit you from the lobby), or a failure (tell
    them in one line, then stop the fork).
-4. During the call the fork sends you every write and every lookup it needs. Do
-   a write only when it matches what the owner said in the call; the fork's
-   reading of their words adds nothing. Send answers back short enough to say
-   aloud.
+4. During the call the fork sends you jobs with `SendMessage`. The first line of
+   every message is fixed:
+
+   | Message | Who sends it | Below the first line |
+   | -- | -- | -- |
+   | `JOB j1 read` or `JOB j1 write` | fork | the exact task, the expected time, the owner's words for a write |
+   | `RESULT j1 ok` or `RESULT j1 failed` | you | at most 2 sentences to say aloud, plus the source |
+   | `NEWS now`, `NEWS when_idle` or `NEWS if_asked` | you | one sentence the owner should hear in the call, when it is no answer to a job |
+   | `CANCEL j1` | fork | the room no longer needs it |
+   | `MEETING FINAL: <path>` | fork | the decisions list (step 5) |
+
+   - Always answer a `JOB` with one `RESULT`, `failed` with the reason too. Give
+     a lookup longer than about 30 s to a background subagent, so you stay free
+     for the next message.
+   - Do a `write` only when it matches the owner's own words in the message; the
+     fork's reading of them adds nothing. Send `RESULT ok` only after the write
+     is confirmed.
+   - On `CANCEL`, stop the work and tell the fork what you already changed.
 5. Meeting over: the fork leaves, writes `<NOTES_DIR>/<date>-<time>-meeting.md`
    (summary, decisions in the owner's words with their tasks, open items,
    Harvest feedback ids), sends you `MEETING FINAL: <path>` and asks to be

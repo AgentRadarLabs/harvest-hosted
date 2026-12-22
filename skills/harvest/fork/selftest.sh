@@ -47,6 +47,12 @@ has '--setting-sources user --settings' "project settings not dropped"
 has '--dangerously-load-development-channels server:harvest-hosted' "no Harvest channel"
 has '-u HARVEST_TOKEN' "credential env reaches the fork"
 has 'FORK of test-main (session 00000000-0000-0000-0000-000000000000)' "brief does not name the main session"
+for m in 'JOB j1 read' 'JOB j1 write' 'RESULT j1 ok' 'RESULT j1 failed' 'NEWS now' 'NEWS when_idle' 'NEWS if_asked' 'CANCEL j1' 'MEETING FINAL: '; do
+  has "$m" "brief lacks the message '$m'"
+  grep -qF -- "$m" ../SKILL.md || bad "SKILL.md lacks the message '$m'"
+done
+has 'state: "start"' "brief does not open jobs in Harvest"
+has 'call turn_ended' "hooks are off and the brief does not end an unanswered turn"
 has 'agent_model <your own model id>' "default model is not the caller's"
 grep -q -- '--model' <<<"$out" && bad "a model is forced by default"
 grep -q '__[A-Z_]*__' <<<"$out" && bad "unfilled brief placeholder"
