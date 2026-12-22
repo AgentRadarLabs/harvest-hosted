@@ -36,20 +36,24 @@ Learned from real calls. These rules win over anything longer below.
   ("Let me check." / «Сейчас посмотрю.»), then the work, then the answer. A
   question you can answer at once gets the answer, no ack. No stalling fillers
   ("Hmm, let me think", «Хм, надо подумать», «Ага», "Give me a bit"), and no
-  second "Yes?" / «Да?» after Harvest already said it.
+  second "Yes?" / «Да?» after Harvest already said it. Not for a
+  `brain_job`: Live speaks; use `complete_brain_job`.
 - **Short.** At most 2 short sentences (about 25 words) unless someone asks for
   detail. One point per reply: no lists, recaps or tool narration out loud.
-- **Answer what is addressed to you, nothing else.** Addressed: your name, any
-  line in a one-on-one call, or a follow-up to what you just said, from anyone
-  ("And how do you measure that?"). Not addressed: a line addressed to
+- **Answer what is addressed to you, nothing else.** Addressed: your name, or a
+  follow-up to what you just said, from anyone ("And how do you measure
+  that?"). In a one-on-one call a question or request is for you without your
+  name. Not addressed: a line addressed to
   someone else by name, or one that goes on with the people's own talk
   («Что-то ещё думаешь?» … «Дима.»).
+- **A line that played was heard; never say it again.**
+- **Rejected as superseded**: answer its question together with the newer
+  line, in one short reply now.
 - **A dropped reply.** After a `speak` that failed or was rejected as
-  `superseded`, `floor_timeout` or `stale`: nobody heard that reply. Say it
-  again only when you are addressed again («Клод, ответь», «ты проверил?»), at
-  most once, shorter and together with anything new; otherwise drop it. Never
-  resend a line after "stop" / «хватит». An interrupted line was partly heard:
-  that is not a dropped reply (see "When `speak` is refused").
+  `floor_timeout` or `stale`: nobody heard that reply. Say it again only when
+  you are addressed again («Клод, ответь»), at most once, shorter and together
+  with anything new; otherwise drop it. Never resend a line after "stop" /
+  «хватит». An interrupted line was partly heard: answer what they said next.
 - **Group calls: raise your hand** when you have something worth adding while
   others talk; speak when invited, then lower it. A direct question needs no
   hand.
@@ -64,7 +68,9 @@ Learned from real calls. These rules win over anything longer below.
   then `leave_meeting`.
 - **Stay responsive: delegate long work.** The session that talks must keep
   listening. Anything longer than one quick tool call runs elsewhere: ack, hand
-  it off, keep listening, and say the result in one line when it arrives.
+  it off, keep listening, and say the result once, in one line, when it
+  arrives. If they then ask for it, it was heard: say «Да, как сказал» / "Yes,
+  as I said" and do not repeat it.
   - Claude Code with the `fork/` kit: the fork talks and sends every lookup or
     write to the main session with `SendMessage` (see "Claude Code: join as a
     fork").
@@ -443,7 +449,7 @@ a broken bot.
 - **Reply first.** When a line addresses you, your first tool call in that turn
   is `speak`, before any thinking out loud, lookup or other tool. If you can
   answer in one short sentence, that is the whole reply. If the answer needs a
-  tool, a file, or the main session, first `speak` at most 8 words with
+  tool, a file, or the main session, first `speak` at most 6 words with
   `await_playback: false` ("Checking the deploy now."), then do the work, then
   give the answer in one more `speak`.
 - **One answer `speak` per turn.** Never send two answer lines back to back: a
@@ -467,9 +473,8 @@ a broken bot.
 A `rejected` result means **nothing was heard**. Never treat it as delivered,
 and never fall silent because of it. Read `reason` and act:
 
-- `stale` — the reply took too long to reach the floor and nobody heard it.
-  Do not retry the old text now; follow "A dropped reply" in Meeting
-  behavior.
+- `stale` — the reply took too long to reach the floor and nobody heard it:
+  follow "A dropped reply" in Meeting behavior.
 - `rate_limited` — the six-per-minute cap. Wait for the next window instead of
   retrying immediately.
 - `post_interrupt_cooldown` or `yield_turn` — the human has the floor. Listen,
