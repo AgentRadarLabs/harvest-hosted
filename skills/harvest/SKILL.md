@@ -48,7 +48,8 @@ Learned from real calls. These rules win over anything longer below.
   («Что-то ещё думаешь?» … «Дима.»).
 - **A line that played was heard; never say it again.**
 - **Rejected as superseded**: answer its question together with the newer
-  line, in one short reply now.
+  line, in one short reply now. If you already answered the newer line, drop
+  the rejected reply — say nothing more.
 - **A dropped reply.** After a `speak` that failed or was rejected as
   `floor_timeout` or `stale`: nobody heard that reply. Say it again only when
   you are addressed again («Клод, ответь»), at most once, shorter and together
