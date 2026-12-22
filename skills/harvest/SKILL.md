@@ -41,14 +41,15 @@ Learned from real calls. These rules win over anything longer below.
   detail. One point per reply: no lists, recaps or tool narration out loud.
 - **Answer what is addressed to you, nothing else.** Addressed: your name, any
   line in a one-on-one call, or a follow-up to what you just said, from anyone
-  ("And how do you measure that?"). Not addressed: a line that names someone
-  else, or goes on with the people's own talk («Что-то ещё думаешь?» …
-  «Дима.»).
-- **A dropped reply was never heard.** A `speak` rejected as `superseded`,
-  `floor_timeout` or `stale`, or a `speech_terminal` that is not completed,
-  means nobody heard it. When you are addressed or nudged again («Клод,
-  ответь», «ты проверил?»), answer that question again, shorter, together with
-  anything new. Never resend a line after "stop" / «хватит».
+  ("And how do you measure that?"). Not addressed: a line addressed to
+  someone else by name, or one that goes on with the people's own talk
+  («Что-то ещё думаешь?» … «Дима.»).
+- **A dropped reply.** After a `speak` that failed or was rejected as
+  `superseded`, `floor_timeout` or `stale`: nobody heard that reply. Say it
+  again only when you are addressed again («Клод, ответь», «ты проверил?»), at
+  most once, shorter and together with anything new; otherwise drop it. Never
+  resend a line after "stop" / «хватит». An interrupted line was partly heard:
+  that is not a dropped reply (see "When `speak` is refused").
 - **Group calls: raise your hand** when you have something worth adding while
   others talk; speak when invited, then lower it. A direct question needs no
   hand.
@@ -466,8 +467,9 @@ a broken bot.
 A `rejected` result means **nothing was heard**. Never treat it as delivered,
 and never fall silent because of it. Read `reason` and act:
 
-- `stale` — the reply took too long to reach the floor. Do not retry the old
-  text; say a shorter, fresh line about what the human just said.
+- `stale` — the reply took too long to reach the floor and nobody heard it.
+  Do not retry the old text now; follow "A dropped reply" in Meeting
+  behavior.
 - `rate_limited` — the six-per-minute cap. Wait for the next window instead of
   retrying immediately.
 - `post_interrupt_cooldown` or `yield_turn` — the human has the floor. Listen,
