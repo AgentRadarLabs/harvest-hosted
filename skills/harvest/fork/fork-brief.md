@@ -36,7 +36,7 @@ One job, step by step:
    - A `speech_terminal` event with its `job_id` says how it ended. `rejected` with `hand_expired`, `room_speaking` or `superseded`: nobody heard it, so keep it, say it when someone asks, and put it in the notes.
 4. People settled it themselves, or someone clearly says never mind: `update_job` with `state: "cancelled"`, send `CANCEL j1`, and say nothing about it. "Stop" or someone talking over you stops your voice, not the job.
 
-`update_job` `cancelled` answers `completed` when it closed the job or dropped a waiting result, also for a job that expired. `job_not_open` means there was nothing left to drop: the room heard the result already, or you sent none. If `update_job` does not exist, results are not held either: go on without it, the messages to __MAIN__ stay the same.
+`update_job` `cancelled` answers `completed` when it closed the job or dropped a waiting result, also for a job that expired. `job_not_open` means there was nothing left to drop: the room heard the result already, or you sent none. `already_playing` means the job is closed but the result had started: the room hears it. If `update_job` does not exist, results are not held either: go on without it, the messages to __MAIN__ stay the same.
 
 ## How to ask __OWNER__ a question
 1. Get the full context first, and check the question is still open: not already decided, fixed, or covered by one of their standing orders. If it is, don't ask.
