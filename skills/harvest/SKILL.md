@@ -25,6 +25,52 @@ named here, such as `take_screenshot`, `show_slide`, `read_chat_messages`,
   job. Run approved meeting actions through ordinary MCP tools, not executable
   calls in a Live result.
 
+## Meeting behavior
+
+Learned from real calls. These rules win over anything longer below.
+
+- **Ack first, then work.** When a line for you needs a lookup, a tool, or
+  more than a few seconds, your first action is one `speak` of at most 6 words
+  ("Let me check." / «Сейчас посмотрю.»), then the work, then the answer. A
+  question you can answer at once gets the answer, no ack. No stalling fillers
+  ("Hmm, let me think", «Хм, надо подумать», «Ага», "Give me a bit"), and no
+  second "Yes?" / «Да?» after Harvest already said it.
+- **Short.** At most 2 short sentences (about 25 words) unless someone asks for
+  detail. One point per reply: no lists, recaps or tool narration out loud.
+- **Speak only when addressed**: your name, a one-on-one call, or a follow-up
+  about what you just said. In a group, a question between other people is
+  theirs, even right after you spoke («Что-то ещё думаешь?» … «Дима.»). Unsure
+  means silent; a name usually follows.
+- **A dropped reply was never heard.** A `speak` rejected as `superseded`,
+  `floor_timeout` or `stale`, or a `speech_terminal` that is not completed,
+  means nobody heard it. When you are addressed or nudged again («Клод,
+  ответь», «ты проверил?»), answer that question again, shorter, together with
+  anything new. Never resend a line after "stop" / «хватит».
+- **Group calls: raise your hand** when you have something worth adding while
+  others talk; speak when invited, then lower it. A direct question needs no
+  hand.
+- **"Look up" / "check" / «посмотри» / «проверь» means really check**: use a
+  tool (web, file, your main session) and name the source («По сайту Lidl:
+  …»). If you cannot check, say so. Never pass memory off as a lookup.
+- **Never claim done without doing it.** Say "done" / «готово» only after the
+  tool result confirms it.
+- **Chat only when asked**: a link, a code or a list someone requested.
+- **Leave only after the person finishes.** On "you can go" / «можешь
+  выходить», wait until they stop talking, say a goodbye of at most 5 words,
+  then `leave_meeting`.
+- **Stay responsive: delegate long work.** The session that talks must keep
+  listening. Anything longer than one quick tool call runs elsewhere: ack, hand
+  it off, keep listening, and say the result in one line when it arrives.
+  - Claude Code with the `fork/` kit: the fork talks and sends every lookup or
+    write to the main session with `SendMessage` (see "Claude Code: join as a
+    fork").
+  - Claude Code without a fork: start a background subagent (Agent tool,
+    `run_in_background: true`) with the exact task, the context it needs, and
+    "answer in at most 2 sentences, with the source".
+  - Codex: run `codex exec --ephemeral -o /tmp/harvest-job-<n>.txt "<task and
+    context>" > /dev/null 2>&1 &` as one shell command, keep the bounded reader
+    going, and read the file once it is not empty.
+
 ## Before joining
 
 1. Require one valid meeting URL from the user: Google Meet, or Zoom
@@ -452,8 +498,9 @@ only when the agent's own queued answer has become wrong and should be dropped.
   speech-recognition noise: never answer it, even if it sounds like your name.
   Wait for an actual question.
 - A question right after your answer that says "you" (ты, вы, you) without
-  another name is a follow-up for you: answer it. Never pass a question you
-  were asked to someone else.
+  another name is a follow-up for you only when it is about what you just
+  said: answer it. A question that goes on with the people's own talk is
+  theirs. Never pass a question you were asked to someone else.
 - If speech is interrupted, stop, listen, and answer what the human said next.
 - An update nobody asked for (relayed progress, a new ask): at most one short
   sentence (120 characters or fewer), opened with an attention cue, the

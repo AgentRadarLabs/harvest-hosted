@@ -59,6 +59,7 @@ npm test            # Run all verification suites (public tree, registration, in
 - **Product Name**: Always use **Harvest**.
 - **No Email OTP**: Never invent email-code self-registration flows. The single canonical credential path is Google Sign-in on `tryharvest.ai/agents`.
 - **Packaging Allowlist**: Only files listed in `package.json` `files` field are published. Never commit secrets to the npm bundle.
+- **A `SKILL.md` change ships only with a client release.** Merging it here changes nothing for customers. On a clean main checkout run `node scripts/release-hosted.mjs <v> [out-dir]` and commit `releases.json`, `scripts/install.mjs` and `README.md` in a PR. Then, in harvest-app, add `harvest-hosted-<v>.tgz` and `harvest-hosted.json` to `public/client/` and `harvest-skill-<v>.md` to `public/`, and bump `HARVEST_HOSTED_VERSION`, the upgrade range and the test sha. In harvest-bot, copy the released `SKILL.md` to `acceptance/offline-evals/sim/hosted-skill/SKILL.md`. After the deploy, run `acceptance/prompt-e2e/run.sh` (harvest-bot) against prod; every path must PASS.
 
 ## 10. Definition of Done
 A task in `harvest-hosted` is complete only when:
