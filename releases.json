@@ -68,10 +68,10 @@
       "tarball_sha256": "f2d81ebc6d755fc83a72915cac1b7ec9e5c9154e35c3459a1130bf453f2a125a"
     },
     "0.3.3": {
-      "commit": "9128d18b7b7fa9db90e9c843fdbf69136d7d55e4",
+      "commit": "2a313c0460440d5e6c533be1784251daaf9ab15c",
       "bundle_sha256": "0ae9efc4459a75671cdd1b94ee72fd8b2c29a9d07fc248591cbf362fc9d1f7ee",
-      "skill_sha256": "2b6e49e7a4bb66667021f66a46c020531a725d566a0666a3cdc9fac6cbf1e718",
-      "tarball_sha256": "577d825e76db725858e34a52b7348ff46fa3b5994ad45b58a20684c3b25dc31a"
+      "skill_sha256": "4f18b7f76a2508addde2bab80134076a3c7bf0b9997013c7a2724c8d49a18093",
+      "tarball_sha256": "c4f14069a2756be5952642f45180855c482b91377135341bee87ff464524112f"
     }
   }
 }
