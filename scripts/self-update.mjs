@@ -4,7 +4,7 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -18,14 +18,22 @@ export function versionBelow(version, required) {
   return index >= 0 && (have[index] ?? 0) < need[index];
 }
 
-/** The runtime whose installed skill directory holds this bridge, or null for any other copy (a package, a test). */
+/** The real path, or `path` itself when it does not exist (a runtime that is not installed). */
+function realPath(path) {
+  try { return realpathSync(path); } catch { return path; }
+}
+
+/**
+ * The runtime whose installed skill directory holds this bridge, or null for any other copy (a package, a test).
+ * Real paths: Node reports the bridge's own path with links resolved, while the config directory may be a link.
+ */
 export function installedRuntime(bridgePath, env = process.env) {
-  const directory = dirname(resolve(bridgePath));
+  const directory = dirname(realPath(resolve(bridgePath)));
   const homes = {
     'claude-code': resolve(env.CLAUDE_CONFIG_DIR || resolve(homedir(), '.claude'), 'skills', 'harvest'),
     codex: resolve(env.CODEX_HOME || resolve(homedir(), '.codex'), 'skills', 'harvest'),
   };
-  return Object.keys(homes).find((runtime) => homes[runtime] === directory) ?? null;
+  return Object.keys(homes).find((runtime) => realPath(homes[runtime]) === directory) ?? null;
 }
 
 /** The published release: { version, tarball, sha256, minimum }. */

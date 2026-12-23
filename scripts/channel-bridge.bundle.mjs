@@ -32188,7 +32188,7 @@ function validateRegistration(value) {
 // scripts/self-update.mjs
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -32199,13 +32199,20 @@ function versionBelow(version2, required2) {
   const index = need.findIndex((part, i) => (have[i] ?? 0) !== part);
   return index >= 0 && (have[index] ?? 0) < need[index];
 }
+function realPath(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
 function installedRuntime(bridgePath, env = process.env) {
-  const directory = dirname(resolve(bridgePath));
+  const directory = dirname(realPath(resolve(bridgePath)));
   const homes = {
     "claude-code": resolve(env.CLAUDE_CONFIG_DIR || resolve(homedir(), ".claude"), "skills", "harvest"),
     codex: resolve(env.CODEX_HOME || resolve(homedir(), ".codex"), "skills", "harvest")
   };
-  return Object.keys(homes).find((runtime) => homes[runtime] === directory) ?? null;
+  return Object.keys(homes).find((runtime) => realPath(homes[runtime]) === directory) ?? null;
 }
 async function fetchRelease(url2, fetchImpl) {
   const response = await fetchImpl(url2, { signal: AbortSignal.timeout(1e4) });
