@@ -30,6 +30,13 @@ const MORE_TOOL = 'harvest_more';
 // HAR-605: the Claude Code Stop hook calls this after every turn (see install.mjs). The bridge answers at once and,
 // in a meeting, tells Harvest the newest line it pushed, so a turn that ended without a speak stops the fillers.
 const TURN_ENDED_TOOL = 'turn_ended';
+// A native Claude Code fork shares this process with the main session, but pushed events reach only the main session.
+// While someone listens with replay_meeting_events wait_secs, that reader gets the events below itself, so they are not
+// pushed: a push would wake the main session for each line, and its turn end would stop the fork's waiting sounds.
+// Every other event is still pushed. The grace (--reader-grace-ms) covers the reader's work between two calls; when a
+// reader dies, pushes come back after it.
+const REPLAYED_EVENTS = new Set(['transcript_final', 'transcript_partial', 'participant_joined', 'participant_left',
+  'participant_command', 'chat_received', 'speech_started', 'speech_terminal', 'share_video_ended', 'share_slide_changed']);
 const options = parseOptions(process.argv.slice(2));
 const token = await readToken(options.tokenEnv);
 const local = new Server(
@@ -55,6 +62,10 @@ let activeParticipantPage = null;
 let inMeeting = false;
 // The newest transcript line pushed to the client: { seq, session_id }. Cleared when the meeting ends.
 let lastPushed = null;
+let readersInFlight = 0;
+let readerSeenAt = -Infinity;
+// Counts ended meetings: a reader call that outlives its meeting says nothing about the next one.
+let meetingNumber = 0;
 let release = null;
 let updating;
 let updated = false;
@@ -70,7 +81,7 @@ local.onerror = (error) => {
 // Answered locally: listing tools never touches the network or starts the remote session.
 local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...CORE.tools, moreTool(), turnEndedTool()] }));
 
-local.setRequestHandler(CallToolRequestSchema, async (request) => {
+local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   let { name, arguments: args } = request.params;
   if (name === MORE_TOOL) {
     if (typeof args?.tool !== 'string') throw new Error('harvest_more needs tool: the name of a Harvest tool');
@@ -95,10 +106,18 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
     return localToolResult({ status: 'completed', closed });
   }
 
+  const reading = name === 'replay_meeting_events' && args?.wait_secs > 0;
+  const meeting = meetingNumber;
+  if (reading) readersInFlight += 1;
   let result;
   try {
     result = await remoteRequest((client) => client.callTool({ ...request.params, name, arguments: args }));
   } finally {
+    if (reading && meeting === meetingNumber) {
+      readersInFlight -= 1;
+      // A failed or cancelled call heard nothing, so it does not hold back pushes.
+      if (result && !result.isError && !signal.aborted) readerSeenAt = Date.now();
+    }
     if (name === 'leave_meeting') {
       await closeParticipantPage();
       meetingEnded();
@@ -121,7 +140,7 @@ async function connectRemote() {
     if (meta?.event === 'transcript_final' && Number.isInteger(Number(meta.seq))) {
       lastPushed = { seq: Number(meta.seq), session_id: meta.session_id };
     }
-    const params = compactChannelEvent(notification.params);
+    const params = readerListens() && isReplayed(notification.params) ? null : compactChannelEvent(notification.params);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === 'meeting_disconnected') {
       await closeParticipantPage();
@@ -271,9 +290,24 @@ async function close() {
   await remote?.client.close().catch(() => undefined);
 }
 
+function readerListens() {
+  return readersInFlight > 0 || Date.now() - readerSeenAt < options.readerGraceMs;
+}
+
+function isReplayed({ content, meta }) {
+  if (REPLAYED_EVENTS.has(meta?.event)) return true;
+  // Lifecycle and health events share the meeting_<state> names; only the content tells them apart. Health is pushed
+  // even though the ring has it: a reader may hang on the very interruption it reports.
+  if (!meta?.event?.startsWith('meeting_')) return false;
+  try { return JSON.parse(content).type === 'meeting_lifecycle'; } catch { return false; }
+}
+
 function meetingEnded() {
   inMeeting = false;
   lastPushed = null;
+  meetingNumber += 1;
+  readersInFlight = 0;
+  readerSeenAt = -Infinity;
   updateBetweenCalls();
 }
 
@@ -310,10 +344,11 @@ function updateBetweenCalls() {
 /**
  * Never fails and never waits on the network: the Stop hook reads this answer, so it is the empty hook output.
  * Harvest ignores the call unless a line it pushed is still unanswered (a speak already answered it).
+ * While a reader listens, a call without seen_seq is the main session's Stop hook, not the listener: ignored.
  */
 function turnEnded(args) {
   const turn = lastPushed;
-  if (turn) {
+  if (turn && !(readerListens() && args?.seen_seq === undefined)) {
     const call = { name: TURN_ENDED_TOOL, arguments: {
       seen_seq: turn.seq, ...(turn.session_id ? { session_id: turn.session_id } : {}), ...args } };
     remoteRequest((client) => client.callTool(call, undefined, { timeout: REMOTE_TIMEOUT_MS }))
@@ -331,7 +366,7 @@ function turnEndedTool() {
       type: 'object',
       properties: {
         session_id: { type: 'string', minLength: 1, maxLength: 128, description: 'Harvest meeting session. Omit when only one session is available.' },
-        seen_seq: { type: 'integer', minimum: 0, description: 'seq of the newest transcript line you read. Omit for the newest one Harvest sent.' },
+        seen_seq: { type: 'integer', minimum: 0, description: 'seq of the newest transcript line you read. Omit for the newest one Harvest sent; required while you listen with replay_meeting_events.' },
       },
       additionalProperties: false,
     },
@@ -398,6 +433,7 @@ function parseOptions(values) {
     url: 'https://tryharvest.ai/mcp',
     participantGatewayUrl: 'https://gateway.tryharvest.ai',
     tokenEnv: 'HARVEST_TOKEN',
+    readerGraceMs: 60_000,
   };
   for (let index = 0; index < values.length; index += 1) {
     const value = values[index];
@@ -405,9 +441,11 @@ function parseOptions(values) {
     if (value === '--url') parsed.url = values[index + 1];
     else if (value === '--participant-gateway-url') parsed.participantGatewayUrl = values[index + 1];
     else if (value === '--token-env') parsed.tokenEnv = values[index + 1];
+    else if (value === '--reader-grace-ms') parsed.readerGraceMs = Number(values[index + 1]);
     else fail(`unknown option: ${value}`);
     index += 1;
   }
+  if (!Number.isInteger(parsed.readerGraceMs) || parsed.readerGraceMs < 0) fail('--reader-grace-ms must be milliseconds');
   validateEndpoint(parsed.url);
   validateEndpoint(parsed.participantGatewayUrl);
   if (!/^[A-Z_][A-Z0-9_]*$/.test(parsed.tokenEnv)) fail('token env name is invalid');
