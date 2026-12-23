@@ -49,11 +49,11 @@ STATE="$(native "$STATE_POSIX")"; NOTES="$(native "$NOTES_POSIX")"; SCRATCH="$NO
 
 model_id="${MODEL%\[1m\]}"
 if [ "$URL" = --dry ]; then
-  TASK="DRY CHECK, do not join any meeting: confirm the harvest-hosted tools are visible, call list_sessions once, run ListAgents and CronList (create/delete nothing; say if the cron tool is missing), then report the MCP servers you have, the job count, the session list and agent names to $MAIN via SendMessage and stop."
+  TASK="DRY CHECK, do not join any meeting: confirm the harvest-hosted tools are visible, call list_sessions once, run ListAgents and CronList (create/delete nothing; say if the cron tool is missing), then report the MCP servers you have, the job count, the session list and agent names to $MAIN via SendMessage (first line: STATE dry) and stop."
 elif [[ "$URL" =~ ^https://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}([?][A-Za-z0-9=_.\&-]*)?$ \
      || "$URL" =~ ^https://([a-z0-9-]+\.)?zoom\.us/[jw]/[0-9]{9,12}([?][A-Za-z0-9=_.\&-]*)?$ ]]; then
   TASK="Join this meeting via Harvest: $URL
-Follow the Harvest skill: list_sessions once, join_meeting async=true (agent_model ${model_id:-<your own model id>}), poll get_join_status every 5-10 s up to 210 s, continue only at active. Report active / waiting_room / any failure to $MAIN via SendMessage."
+Follow the Harvest skill: list_sessions once, join_meeting async=true (agent_model ${model_id:-<your own model id>}), poll get_join_status every 5-10 s up to 210 s, continue only at active. Report STATE active, STATE waiting_room or STATE failed to $MAIN via SendMessage."
 else usage; fi
 
 # The brief names the main session, its id and the owner, so the fork knows exactly whom it works for.
