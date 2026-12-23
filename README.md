@@ -371,7 +371,7 @@ pushes there only what the reader does not return, such as a `brain_job` or the
 duration warning. Hosts without forks use a native background subagent if they
 have one that can talk to the main session, and otherwise join directly.
 
-Clients 0.3.0 and 0.3.1 used a launcher (`fork/meet-start.sh`, `claude --bg`). An
+Clients 0.3.0 to 0.3.2 used a launcher (`fork/meet-start.sh`, `claude --bg`). An
 upgrade removes it.
 
 This pattern and its isolation and read-only rules come from Vadym's

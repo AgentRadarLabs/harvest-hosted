@@ -14,7 +14,7 @@ const mcpHeadersSourcePath = resolve(repositoryRoot, 'scripts', 'mcp-headers.mjs
 const bridgeSourcePath = resolve(repositoryRoot, 'scripts', 'channel-bridge.bundle.mjs');
 // Claude Code only: the brief a native fork of the main session follows in a meeting (SKILL.md "Join as a fork").
 const FORK_KIT_FILES = ['fork-brief.md'];
-// 0.3.0 and 0.3.1 also installed a launcher that started a second Claude process. An upgrade removes those files.
+// 0.3.0 to 0.3.2 also installed a launcher that started a second Claude process. An upgrade removes those files.
 const RETIRED_FORK_KIT_FILES = ['meet-start.sh', 'meet-stop.sh', 'selftest.sh', 'fork-settings.json'];
 // Exact SHA-256 values of files installed by published releases (0.2.5 on), not Git history.
 const KNOWN_INSTALLED_SHA256 = {
