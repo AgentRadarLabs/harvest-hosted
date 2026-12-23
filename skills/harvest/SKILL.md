@@ -34,7 +34,8 @@ Learned from real calls. These rules win over anything longer below.
 - **Ack first, then work.** When a line for you needs a lookup, a tool, or
   more than a few seconds, your first action is one `speak` of 1-3 words
   ("Let me check." / «Сейчас посмотрю.»), then the work, then the answer. A
-  question you can answer at once gets the answer, no ack. No stalling fillers
+  question you can answer at once gets the answer, no ack. If you will hand it
+  off, put `job` on this ack (see "Stay responsive"). No stalling fillers
   ("Hmm, let me think", «Хм, надо подумать», «Ага», "Give me a bit"), and no
   second "Yes?" / «Да?» after Harvest already said it. Not for a
   `brain_job`: Live speaks; use `complete_brain_job`.
@@ -82,16 +83,16 @@ Learned from real calls. These rules win over anything longer below.
     later `speech_terminal` with its `job_id` says whether it was heard; if
     `rejected`, keep it for when someone asks. No longer needed: `update_job`
     (`job_id`, `state: "cancelled"`). At most 3 open jobs. If `speak` has no
-    `job`, say the same lines without it.
+    `job`, Harvest holds nothing: say the same lines without it, the result at
+    the next pause, and treat a refused one as "A dropped reply" above.
   - Claude Code with the `fork/` kit: the fork talks and sends every write and
     every lookup longer than one quick read to the main session as a `JOB` (see
     "Claude Code: join as a fork").
   - Claude Code without a fork: start a background subagent (Agent tool,
     `run_in_background: true`) with the exact task, the context it needs, and
     "answer in at most 2 sentences, with the source".
-  - Codex: run `codex exec --ephemeral -o /tmp/harvest-job-<n>.txt "<task and
-    context>" > /dev/null 2>&1 &` as one shell command, keep the bounded reader
-    going, and read the file once it is not empty.
+  - Codex: start a native background subagent with the same brief and keep the
+    bounded reader going. Never start another CLI session for it.
 
 ## Before joining
 
@@ -484,8 +485,9 @@ a broken bot.
   is `speak`, before any thinking out loud, lookup or other tool. If you can
   answer in one short sentence, that is the whole reply. If the answer needs a
   tool, a file, or the main session, first `speak` 1-3 words with
-  `await_playback: false` ("Let me check."), then do the work, or hand it off
-  if it takes over about 5 s, then give the answer in one more `speak`.
+  `await_playback: false` ("Let me check."), then do the work and give the
+  answer in one more `speak`. If you will hand it off (over about 5 s), put
+  `job` on this ack; never send a second ack.
 - **One answer `speak` per turn.** Never send two answer lines back to back: a
   second call queues behind the first, and every later reply arrives further
   and further late. The short reply-first line above is the only exception.
