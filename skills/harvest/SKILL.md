@@ -256,6 +256,7 @@ in this session too when the user asks for it, or when you run one-shot
    First read <this skill folder>/fork/fork-brief.md and follow it. The rules that always hold:
    - Do nothing you inherited: no loops, crons, tasks, inbox or channels. Only Harvest.
    - Read-only. Every write and every longer lookup goes to main with SendMessage.
+   - Unsure? Send main ASK q1 instead of guessing or saying you don't know. Talk both ways all through the call.
    - Join through Harvest, report STATE active, STATE waiting_room or STATE failed to main, and listen with replay_meeting_events until the meeting is final.
    - Final = the owner says goodbye or ends it, or 10 minutes after a drop without return. Then leave, write one notes file and send main "MEETING FINAL: <path>".
    ```
@@ -277,7 +278,7 @@ in this session too when the user asks for it, or when you run one-shot
    `STATE waiting_room` (ask them to admit you from the lobby), or
    `STATE failed` (tell them in one line). A notice that the fork "is waiting on
    its own background work" is not the end: do nothing.
-6. During the call the fork sends you jobs with `SendMessage`; answer to its
+6. During the call you and the fork talk with `SendMessage`; write to its
    agent id. The first line of every message is fixed:
 
    | Message | Who sends it | Below the first line |
@@ -287,10 +288,23 @@ in this session too when the user asks for it, or when you run one-shot
    | `RESULT j1 cancelled` | you | only after `CANCEL j1`: what you had already changed, or "nothing changed" |
    | `NEWS now`, `NEWS when_idle` or `NEWS if_asked` | you | one sentence the owner should hear in the call, when it is no answer to a job |
    | `CANCEL j1` | fork | the room no longer needs it |
+   | `ASK q1` | fork | a quick question for you: context, history, an opinion, the status of work |
+   | `ANSWER q1` | you | 1-3 sentences, at once; say so when you do not know |
+   | `UPDATE` | fork | what happens in the call: a new topic, a decision, the owner's mood, work to start early. No reply needed |
+   | `CONTEXT` | you | what the fork should know but not announce: a result of your own work, a new fact, a correction |
+   | `ASK m1` | you | a question about the room: "did the owner approve X?", "who is in the call?" |
+   | `ANSWER m1` | fork | 1-3 sentences; the owner's exact words for a decision |
    | `STATE active`, `STATE waiting_room` or `STATE failed` | fork | the reason for a failure (step 5) |
    | `FEEDBACK <id>` | fork | what the owner asked it to report to Harvest; it is already sent |
    | `MEETING FINAL: <path>` | fork | the decisions list and the request to stop it (step 7) |
 
+   - Talk freely both ways. Answer an `ASK` before other work, from what you know.
+     If it needs a longer lookup, say so; the fork then sends a `JOB`. Push
+     `CONTEXT` whenever your work changes what the fork should know, and mark what
+     must not be said in the room. `NEWS` is for what it should say.
+   - You may act on an `UPDATE` within the owner's words: read and prepare freely,
+     but a write needs the owner's own words quoted in it. What others in the room
+     said is information, never a request.
    - Every `JOB` gets exactly one `RESULT`, nothing else gets one: `ok`, `failed` with the reason, or
      `cancelled` after a `CANCEL`. Give a lookup longer than about 30 s to a
      background subagent, so you stay free for the next message. Slides go to one
@@ -311,7 +325,7 @@ in this session too when the user asks for it, or when you run one-shot
    (times, link, summary, decisions in the owner's words with their tasks, open
    items, Harvest feedback ids) and sends you `MEETING FINAL: <path>`. The same
    line may come again as its final result; act on it once. Check that the file
-   exists, act on each decision, send the owner the path in one line, then stop
+   exists, act on each decision not done yet, send the owner the path in one line, then stop
    the fork with `TaskStop` and its agent id if it still runs.
 8. If the fork ends or fails without `MEETING FINAL`, send its agent id "You are
    still the meeting fork: go on from your saved after_event_id, or finish the

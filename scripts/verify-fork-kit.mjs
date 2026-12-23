@@ -15,7 +15,7 @@ assert.deepEqual(readdirSync(resolve(root, 'fork')), ['fork-brief.md'], 'the kit
 
 const both = ['JOB j1 read', 'JOB j1 write', 'RESULT j1 ok', 'RESULT j1 failed', 'RESULT j1 cancelled', 'CANCEL j1',
   'NEWS now', 'NEWS when_idle', 'NEWS if_asked', 'STATE active', 'STATE waiting_room', 'STATE failed', 'FEEDBACK <id>',
-  'MEETING FINAL: <path>', '10 minutes after'];
+  'ASK q1', 'ANSWER q1', 'ASK m1', 'ANSWER m1', '`UPDATE`', '`CONTEXT`', 'MEETING FINAL: <path>', '10 minutes after'];
 for (const text of both) {
   assert.ok(drill.includes(text), `the drill lacks '${text}'`);
   assert.ok(brief.includes(text), `the brief lacks '${text}'`);

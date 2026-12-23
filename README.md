@@ -355,7 +355,8 @@ loops, channels and your inbox stay with the main session. The fork follows
 `~/.claude/skills/harvest/fork/fork-brief.md`: it is read-only, sends its join
 state, and hands every write and every longer lookup to the main session as a
 `JOB` message that comes back as a `RESULT`. The main session can also send
-`NEWS`, and the fork can `CANCEL` a job. After the meeting it writes one notes
+`NEWS`, and the fork can `CANCEL` a job. Both can ask each other (`ASK`, `ANSWER`)
+and share what they learn (`UPDATE` from the fork, `CONTEXT` from the main session). After the meeting it writes one notes
 file and sends `MEETING FINAL: <path>`; the main session then stops it. While a
 job is open the meeting tile shows "Working…", and the result waits until the room
 is free (needs `HARVEST_AGENT_JOBS` on the gateway and the body; without it the
