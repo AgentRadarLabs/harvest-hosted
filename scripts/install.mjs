@@ -277,11 +277,15 @@ function readClaudeMcpEntry() {
 function mcpEntryMatches(existing, expected) {
   if (existing === null || typeof existing !== 'object') return false;
   if (Object.getPrototypeOf(existing) !== Object.prototype) return false;
-  // Exactly `command` and `args`, nothing else. An entry that matches ours but carries an
+  // Exactly `command` and `args`, plus what the Claude CLI may add on its own when it saves a stdio
+  // server: `type: "stdio"` and an empty `env`. Nothing else. An entry that matches ours but carries an
   // extra field is not ours to wave through: `env.NODE_OPTIONS` on this entry preloads
   // arbitrary code into the bridge every time Claude Code starts it. Comparing only command
   // and args would call that "already configured; nothing to change" and leave it in place.
-  const keys = Object.keys(existing);
+  const { type, env, ...rest } = existing;
+  if (type !== undefined && type !== 'stdio') return false;
+  if (env !== undefined && JSON.stringify(env) !== '{}') return false;
+  const keys = Object.keys(rest);
   if (keys.length !== 2 || !keys.includes('command') || !keys.includes('args')) return false;
   if (existing.command !== expected.command) return false;
   return Array.isArray(existing.args)
