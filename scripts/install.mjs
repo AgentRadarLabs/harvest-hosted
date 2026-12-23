@@ -18,7 +18,7 @@ const FORK_KIT_FILES = ['fork-brief.md'];
 const RETIRED_FORK_KIT_FILES = ['meet-start.sh', 'meet-stop.sh', 'selftest.sh', 'fork-settings.json'];
 // Exact SHA-256 values of files installed by published releases (0.2.5 on), not Git history.
 const KNOWN_INSTALLED_SHA256 = {
-  'SKILL.md': ['67a394a5310d21357219c1a246f37af6528618c68eca2b33ed16d6efb919d354', 'a57b5b5637bfea0bfca8dad3b95e33602430c47789bb8b1519da497b3e063703', '04b5597f7baae992efeae7456a0fefea1b2de4a027f46b4bdf246c5d1ceae915', 'fd5571eddba6ba6fd7d4673f698c85946a48287154815feeff1666bff2fd639d', '733a47932e368148389b628d5adc872a0afa6f864b949d099feb169de0ea4b73', '858410dcb72057872d88760c099775abf66c1c7326d86ca1350c8928e338e111', '18188ca11ef43b20b75475a3f2da9a6a57fc09db234ff98aaed5e74eb14709f2', '9404fde261e49dcdec73dce83337c631db505f953c277a84d9873e0402141657', '48b3fe4d43883ebe173d47dd00397a0b0bd445783a29477b8be8023ac8d8c723', '7b26ce2e4c9847587e84e641a561ad540862d33091bc64ebe6d16d84a17ec275', 'dac1ac72a196a12b33cbb07b3625ed633c57ca9c6eded79ec6cc3dbdd80c98cc', 'c14dd965b15aa8f977edd603ea4f864ac74a18d6f38e689a521fa624cd3424e1', 'f10d3a26ddea42f9163bf5cdfb3cc4e7c47ec3844ef6808227aa8b499d69cbc7', '3912dcce4c28ef2fe69fc5a725acbd0a10fa6dcd052819e91ec10a818f34cf5a', '8c9c5429cfda0f6e3f10d58e5986a68d0a20f9e2ffb6a78b1fa634d1eac06a28', '8e1b747bc62022a284319251ae777abfc9abb886f05259811ff8ec833e5d5ca4', '67b29ede2bd2f14a33ee12ee0f2937a99c874fc6d340bd2ddcd8e56f3382c5af', 'd507eeb2c9b34d4dcd048cd75a0d73dcc73c16f1daf2f96acfacdcaeadd3c745'],
+  'SKILL.md': ['67a394a5310d21357219c1a246f37af6528618c68eca2b33ed16d6efb919d354', 'a57b5b5637bfea0bfca8dad3b95e33602430c47789bb8b1519da497b3e063703', '04b5597f7baae992efeae7456a0fefea1b2de4a027f46b4bdf246c5d1ceae915', 'fd5571eddba6ba6fd7d4673f698c85946a48287154815feeff1666bff2fd639d', '733a47932e368148389b628d5adc872a0afa6f864b949d099feb169de0ea4b73', '858410dcb72057872d88760c099775abf66c1c7326d86ca1350c8928e338e111', '18188ca11ef43b20b75475a3f2da9a6a57fc09db234ff98aaed5e74eb14709f2', '9404fde261e49dcdec73dce83337c631db505f953c277a84d9873e0402141657', '48b3fe4d43883ebe173d47dd00397a0b0bd445783a29477b8be8023ac8d8c723', '7b26ce2e4c9847587e84e641a561ad540862d33091bc64ebe6d16d84a17ec275', 'dac1ac72a196a12b33cbb07b3625ed633c57ca9c6eded79ec6cc3dbdd80c98cc', 'c14dd965b15aa8f977edd603ea4f864ac74a18d6f38e689a521fa624cd3424e1', 'f10d3a26ddea42f9163bf5cdfb3cc4e7c47ec3844ef6808227aa8b499d69cbc7', '3912dcce4c28ef2fe69fc5a725acbd0a10fa6dcd052819e91ec10a818f34cf5a', '8c9c5429cfda0f6e3f10d58e5986a68d0a20f9e2ffb6a78b1fa634d1eac06a28', '8e1b747bc62022a284319251ae777abfc9abb886f05259811ff8ec833e5d5ca4', '67b29ede2bd2f14a33ee12ee0f2937a99c874fc6d340bd2ddcd8e56f3382c5af', 'd507eeb2c9b34d4dcd048cd75a0d73dcc73c16f1daf2f96acfacdcaeadd3c745', 'fc745ccc37a5b05db0073b0c6e9007afa8843a71ae18c7159ffac2c404138f7b'],
   'register.mjs': ['da59b75822b96eed4d6195e38d6a0b927c3cde063e354ca7630d85f1597d3bf5'],
   'mcp-headers.mjs': ['a043ea14ad3f1cfa3e4ccae8ccc28f2fec8b7d15ae9b878fdc3ec98203657751'],
   'meet-start.sh': ['ff9622695405aa25b38a4dce7033ea69c0b7c4e47242bd39833bf483e0c5eac6', '4c937f053b0f1a007d54e6b27a145529d33cd18cee7251ca52441895bb1e318f'],
@@ -44,6 +44,7 @@ const KNOWN_INSTALLED_SHA256 = {
     '56ff150f12c3e2eb01199c3c28af4130ff76ee7d70af013cd586cd536fd32a60',
     '9863a63cfcf658898ee1329fd0861abc3954bac8c35481b7fbfa839414c9ff13',
     '36ce25f5d74ae3213a8f397ebe932eaf6f5754b95c4f7751738f5ad23befea7d',
+    '2bc8986ce2f0a8e9bc524022c3ecae59b73f04d537ea26cd66898b707b788aec',
   ],
 };
 // HAR-605: makes the Claude Code skill folder a skills-directory plugin whose Stop hook tells the bridge that a turn
@@ -290,11 +291,15 @@ function readClaudeMcpEntry() {
 function mcpEntryMatches(existing, expected) {
   if (existing === null || typeof existing !== 'object') return false;
   if (Object.getPrototypeOf(existing) !== Object.prototype) return false;
-  // Exactly `command` and `args`, nothing else. An entry that matches ours but carries an
+  // Exactly `command` and `args`, plus what the Claude CLI may add on its own when it saves a stdio
+  // server: `type: "stdio"` and an empty `env`. Nothing else. An entry that matches ours but carries an
   // extra field is not ours to wave through: `env.NODE_OPTIONS` on this entry preloads
   // arbitrary code into the bridge every time Claude Code starts it. Comparing only command
   // and args would call that "already configured; nothing to change" and leave it in place.
-  const keys = Object.keys(existing);
+  const { type, env, ...rest } = existing;
+  if (type !== undefined && type !== 'stdio') return false;
+  if (env !== undefined && JSON.stringify(env) !== '{}') return false;
+  const keys = Object.keys(rest);
   if (keys.length !== 2 || !keys.includes('command') || !keys.includes('args')) return false;
   if (existing.command !== expected.command) return false;
   return Array.isArray(existing.args)

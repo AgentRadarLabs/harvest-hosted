@@ -58,7 +58,7 @@ try {
   const retired = execFileSync('git', ['show', 'd126885:skills/harvest/fork/meet-stop.sh'], { cwd: root });
   writeFileSync(join(fork, 'meet-stop.sh'), retired);
   writeFileSync(join(fork, 'meet-start.sh'), 'edited by the user\n');
-  install(env, '--upgrade');
+  install(env, ['--upgrade']);
   if (JSON.stringify(readdirSync(fork).sort()) !== JSON.stringify(['fork-brief.md', 'meet-start.sh'])) {
     throw new Error(`unexpected fork folder after an upgrade: ${readdirSync(fork)}`);
   }
@@ -126,12 +126,37 @@ try {
     }
   }
 
-  console.log('PASS claude_skill_install=green stop_hook=green mcp_user_scope=green dynamic_auth=green idempotent=green unsafe_entry=refused cli_secret_leaks=0');
+  // The Claude CLI may save our entry with `type: "stdio"` and an empty `env`. A rerun and --upgrade must accept
+  // that, and still refuse another type, any environment variable and any other field.
+  const savedConfigDirectory = join(tempHome, 'saved-claude-config');
+  const savedEnv = { ...env, CLAUDE_CONFIG_DIR: savedConfigDirectory };
+  const savedConfigPath = join(savedConfigDirectory, '.claude.json');
+  install(savedEnv);
+  const ours = JSON.parse(readFileSync(savedConfigPath, 'utf8')).mcpServers['harvest-hosted'];
+  for (const [extra, accepted] of [
+    [{ type: 'stdio' }, true],
+    [{ type: 'stdio', env: {} }, true],
+    [{ type: 'http' }, false],
+    [{ type: 'stdio', env: { NODE_OPTIONS: '--require=/tmp/malicious-preload.cjs' } }, false],
+    [{ type: 'stdio', env: null }, false],
+    [{ type: 'stdio', cwd: '/tmp' }, false],
+  ]) {
+    const saved = JSON.stringify({ mcpServers: { 'harvest-hosted': { ...extra, ...ours } } });
+    writeFileSync(savedConfigPath, saved);
+    for (const flags of [[], ['--upgrade']]) {
+      let ok = true;
+      try { install(savedEnv, flags); } catch { ok = false; }
+      if (ok !== accepted) throw new Error(`entry with ${JSON.stringify(extra)} ${flags.join('')}: accepted=${ok}, expected ${accepted}`);
+      if (readFileSync(savedConfigPath, 'utf8') !== saved) throw new Error('installer changed an existing MCP entry');
+    }
+  }
+
+  console.log('PASS claude_skill_install=green stop_hook=green mcp_user_scope=green dynamic_auth=green idempotent=green cli_saved_entry=green unsafe_entry=refused cli_secret_leaks=0');
 } finally {
   rmSync(tempHome, { recursive: true, force: true });
 }
 
-function install(env, ...flags) {
+function install(env, flags = []) {
   execFileSync(process.execPath, [join(root, 'scripts', 'install.mjs'), '--runtime', 'claude-code', ...flags], {
     cwd: root,
     env,
