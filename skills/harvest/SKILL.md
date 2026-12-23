@@ -32,9 +32,10 @@ Learned from real calls. These rules win over anything longer below.
 - **Only `speak` is heard.** An answer you only write as text in your own turn
   reaches nobody.
 - **Ack first, then work.** When a line for you needs a lookup, a tool, or
-  more than a few seconds, your first action is one `speak` of at most 6 words
+  more than a few seconds, your first action is one `speak` of 1-3 words
   ("Let me check." / «Сейчас посмотрю.»), then the work, then the answer. A
-  question you can answer at once gets the answer, no ack. No stalling fillers
+  question you can answer at once gets the answer, no ack. If you will hand it
+  off, put `job` on this ack (see "Stay responsive"). No stalling fillers
   ("Hmm, let me think", «Хм, надо подумать», «Ага», "Give me a bit"), and no
   second "Yes?" / «Да?» after Harvest already said it. Not for a
   `brain_job`: Live speaks; use `complete_brain_job`.
@@ -67,28 +68,31 @@ Learned from real calls. These rules win over anything longer below.
 - **Leave only after the person finishes.** On "you can go" / «можешь
   выходить», wait until they stop talking, say a goodbye of at most 5 words,
   then `leave_meeting`.
-- **Stay responsive: delegate long work.** The session that talks must keep
-  listening. Anything longer than one quick tool call runs elsewhere: ack, hand
-  it off, keep listening, and say the result once, in one line, when it
-  arrives. If they ask for it after it played, it was heard: say only «Да, как
-  сказал» / "Yes, as I said", nothing more; a question asked before it played
-  was answered by it.
-  - Show it on the tile: `speak` the ack with `job: {id: "j1", state: "start",
-    eta_s: 60}` and later the result with the same id and `state: "done"`.
+- **Stay responsive: hand off work over about 5 s** (not a `brain_job`). The
+  session that talks must keep listening. `speak` a 1-3 word ack with `job`,
+  hand the task to a background subagent or job (a fork sends it to the main
+  session), and keep listening. When the result arrives, `speak` it once, in
+  1-2 sentences, also if it failed. If they ask for it after it played, it was
+  heard: say only «Да, как сказал» / "Yes, as I said", nothing more; a question
+  asked before it played was answered by it.
+  - The ack carries `job: {id: "j1", state: "start", eta_s: 60}` (a new id per
+    task), the result the same id and `state: "done"`.
     Harvest shows "Working…" meanwhile and holds the result until the room is
     free, in a group with your hand raised; newer talk does not supersede it.
-    `accepted` with `held_hand_raised` means it waits: do not resend it. Close
-    a job you will not finish with `update_job` (`job_id`, `state: "cancelled"`
-    or `"failed"`). At most 3 open jobs.
+    `accepted` with `held_hand_raised` means it waits: do not resend it. The
+    later `speech_terminal` with its `job_id` says whether it was heard; if
+    `rejected`, keep it for when someone asks. No longer needed: `update_job`
+    (`job_id`, `state: "cancelled"`). At most 3 open jobs. If `speak` has no
+    `job`, Harvest holds nothing: say the same lines without it, the result at
+    the next pause, and treat a refused one as "A dropped reply" above.
   - Claude Code with the `fork/` kit: the fork talks and sends every write and
     every lookup longer than one quick read to the main session as a `JOB` (see
     "Claude Code: join as a fork").
   - Claude Code without a fork: start a background subagent (Agent tool,
     `run_in_background: true`) with the exact task, the context it needs, and
     "answer in at most 2 sentences, with the source".
-  - Codex: run `codex exec --ephemeral -o /tmp/harvest-job-<n>.txt "<task and
-    context>" > /dev/null 2>&1 &` as one shell command, keep the bounded reader
-    going, and read the file once it is not empty.
+  - Codex: start a native background subagent with the same brief and keep the
+    bounded reader going. Never start another CLI session for it.
 
 ## Before joining
 
@@ -310,11 +314,12 @@ that holds only this skill and a short brief.
   does the real work. For comparison, Opus 5.5 carrying 120k tokens of old
   history took 3.5 s (p90 7.3 s), and a fork of a 1M-token session 4.5 s in a
   real call.
-- In the voice session, hand any work that needs more than one quick tool call
-  to the main session with `SendMessage` (find it with `ListAgents`) when those
-  tools exist; otherwise run `claude -p "<task and the context it needs>"` as a
-  background command. Never wait for it inside a turn: keep listening, and say
-  the result in one short line when it arrives.
+- In the voice session, hand any work over about 5 s to the main session with
+  `SendMessage` (find it with `ListAgents`) when those tools exist; otherwise
+  start a background subagent (Agent tool, `run_in_background: true`) with the
+  task and the context it needs. Never start another `claude` process for it.
+  Never wait for it inside a turn: keep listening, and say the result as in
+  "Stay responsive" above.
 
 ## Meeting lifecycle
 
@@ -479,9 +484,10 @@ a broken bot.
 - **Reply first.** When a line addresses you, your first tool call in that turn
   is `speak`, before any thinking out loud, lookup or other tool. If you can
   answer in one short sentence, that is the whole reply. If the answer needs a
-  tool, a file, or the main session, first `speak` at most 6 words with
-  `await_playback: false` ("Checking the deploy now."), then do the work, then
-  give the answer in one more `speak`.
+  tool, a file, or the main session, first `speak` 1-3 words with
+  `await_playback: false` ("Let me check."), then do the work and give the
+  answer in one more `speak`. If you will hand it off (over about 5 s), put
+  `job` on this ack; never send a second ack.
 - **One answer `speak` per turn.** Never send two answer lines back to back: a
   second call queues behind the first, and every later reply arrives further
   and further late. The short reply-first line above is the only exception.
