@@ -13,6 +13,8 @@ const streams = new Map();
 const calls = [];
 let flagOn = true;
 let hold = false;
+let holdReader = false;
+let releaseReader = null;
 const server = createServer(async (req, res) => {
   if (req.url === '/client/harvest-hosted.json') { res.writeHead(404).end(); return; }
   const session = req.headers['mcp-session-id'];
@@ -36,6 +38,7 @@ const server = createServer(async (req, res) => {
   } else if (message.method === 'tools/list') {
     reply({ tools: ['speak', 'turn_ended'].map((name) => ({ name, inputSchema: { type: 'object' } })) });
   } else if (message.method === 'tools/call') {
+    if (message.params.name === 'replay_meeting_events' && holdReader) await new Promise((done) => { releaseReader = done; });
     if (message.params.name !== 'turn_ended') { reply({ content: [{ type: 'text', text: '{}' }] }); return; }
     calls.push({ ...message.params, at: Date.now() });
     if (hold) await new Promise((done) => setTimeout(done, 2_000));
@@ -117,20 +120,47 @@ try {
   await until(() => calls.length === 2, 'model turn_ended forwarded');
   assert.deepEqual(calls[1].arguments, { seen_seq: 6, session_id: 'primary' });
 
+  // A native fork listens with the bounded reader through this same bridge: the main session gets no pushes and its
+  // Stop hook ends nothing, while the fork's own turn_ended (with seen_seq) still goes out.
+  holdReader = true;
+  const reading = client.callTool({ name: 'replay_meeting_events', arguments: { wait_secs: 50, wake: 'addressed' } });
+  await until(() => releaseReader, 'reader in flight');
+  emitFinal(8);
+  await pause(200);
+  assert.equal(pushed, 2, 'no push while a reader listens');
+  await hook();
+  await pause(200);
+  assert.equal(calls.length, 2, "the main session's Stop hook does not end the fork's turn");
+  releaseReader();
+  await reading;
+  emitFinal(9);
+  await pause(200);
+  assert.equal(pushed, 2, 'no push between two reader calls');
+  await client.callTool({ name: 'turn_ended', arguments: { seen_seq: 9 } });
+  await until(() => calls.length === 3, "the fork's turn_ended forwarded");
+  assert.deepEqual(calls[2].arguments, { seen_seq: 9, session_id: 'primary' });
+
+  // The fork leaves; the next meeting in this session pushes again. A replay without wait_secs is no reader.
+  holdReader = false;
+  await client.callTool({ name: 'leave_meeting', arguments: {} });
+  await client.callTool({ name: 'replay_meeting_events', arguments: { after_event_id: 1 } });
+  emitFinal(10);
+  await until(() => pushed === 3, 'pushes are back');
+
   // Flag off on the gateway: the call fails there, the hook still gets the empty output.
   flagOn = false;
   ended = await hook();
   assert.deepEqual(ended.result.content, empty);
   assert.ok(!ended.result.isError);
-  await until(() => calls.length === 3, 'flag-off call reached the gateway');
+  await until(() => calls.length === 4, 'flag-off call reached the gateway');
 
   // After the meeting ends nothing is forwarded again.
   streams.get('session-1').write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/claude/channel',
     params: { content: '{}', meta: { event: 'meeting_disconnected', session_id: 'primary' } } })}\n\n`);
-  await until(() => pushed === 3, 'disconnect pushed');
+  await until(() => pushed === 4, 'disconnect pushed');
   await hook();
   await pause(200);
-  assert.equal(calls.length, 3, 'no turn_ended after the meeting ended');
+  assert.equal(calls.length, 4, 'no turn_ended after the meeting ended');
   console.log(JSON.stringify({ status: 'PASS', forwarded: calls.map((call) => call.arguments), hook_ms_while_held: heldMs,
     model_invocations: 0 }));
 } finally {

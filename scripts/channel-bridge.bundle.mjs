@@ -32255,6 +32255,7 @@ var ALWAYS_ALLOWED = /* @__PURE__ */ new Set(["leave_meeting", "close_participan
 var REMOTE_TIMEOUT_MS = 15e3;
 var MORE_TOOL = "harvest_more";
 var TURN_ENDED_TOOL = "turn_ended";
+var READER_GRACE_MS = 6e4;
 var options = parseOptions(process.argv.slice(2));
 var token = await readToken(options.tokenEnv);
 var local = new Server(
@@ -32277,6 +32278,8 @@ var channelNotificationSchema = external_exports.object({
 var activeParticipantPage = null;
 var inMeeting = false;
 var lastPushed = null;
+var readersInFlight = 0;
+var readerSeenAt = -Infinity;
 var release = null;
 var updating;
 var updated = false;
@@ -32310,10 +32313,16 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
     const closed = await closeParticipantPage();
     return localToolResult({ status: "completed", closed });
   }
+  const reading = name === "replay_meeting_events" && args?.wait_secs > 0;
+  if (reading) readersInFlight += 1;
   let result;
   try {
     result = await remoteRequest((client) => client.callTool({ ...request.params, name, arguments: args }));
   } finally {
+    if (reading) {
+      readersInFlight -= 1;
+      readerSeenAt = Date.now();
+    }
     if (name === "leave_meeting") {
       await closeParticipantPage();
       meetingEnded();
@@ -32335,7 +32344,7 @@ async function connectRemote() {
     if (meta3?.event === "transcript_final" && Number.isInteger(Number(meta3.seq))) {
       lastPushed = { seq: Number(meta3.seq), session_id: meta3.session_id };
     }
-    const params = compactChannelEvent(notification.params);
+    const params = readerListens() ? null : compactChannelEvent(notification.params);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === "meeting_disconnected") {
       await closeParticipantPage();
@@ -32467,9 +32476,13 @@ async function close() {
   await remote?.transport.terminateSession().catch(() => void 0);
   await remote?.client.close().catch(() => void 0);
 }
+function readerListens() {
+  return readersInFlight > 0 || Date.now() - readerSeenAt < READER_GRACE_MS;
+}
 function meetingEnded() {
   inMeeting = false;
   lastPushed = null;
+  readerSeenAt = -Infinity;
   updateBetweenCalls();
 }
 function updateBetweenCalls() {
@@ -32506,7 +32519,7 @@ function updateBetweenCalls() {
 }
 function turnEnded(args) {
   const turn = lastPushed;
-  if (turn) {
+  if (turn && !(readerListens() && args?.seen_seq === void 0)) {
     const call = { name: TURN_ENDED_TOOL, arguments: {
       seen_seq: turn.seq,
       ...turn.session_id ? { session_id: turn.session_id } : {},
@@ -32524,7 +32537,7 @@ function turnEndedTool() {
       type: "object",
       properties: {
         session_id: { type: "string", minLength: 1, maxLength: 128, description: "Harvest meeting session. Omit when only one session is available." },
-        seen_seq: { type: "integer", minimum: 0, description: "seq of the newest transcript line you read. Omit for the newest one Harvest sent." }
+        seen_seq: { type: "integer", minimum: 0, description: "seq of the newest transcript line you read. Omit for the newest one Harvest sent; required while you listen with replay_meeting_events." }
       },
       additionalProperties: false
     },

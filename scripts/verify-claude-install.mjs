@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -49,10 +50,17 @@ try {
   requireFile(join(target, 'register.mjs'));
   requireFile(helperPath);
   requireFile(bridgePath);
-  for (const file of ['meet-start.sh', 'meet-stop.sh', 'selftest.sh', 'fork-brief.md', 'fork-settings.json']) {
-    if (readFileSync(join(target, 'fork', file), 'utf8') !== readFileSync(join(root, 'skills', 'harvest', 'fork', file), 'utf8')) {
-      throw new Error(`installed fork kit file differs: ${file}`);
-    }
+  const fork = join(target, 'fork');
+  if (readFileSync(join(fork, 'fork-brief.md'), 'utf8') !== readFileSync(join(root, 'skills', 'harvest', 'fork', 'fork-brief.md'), 'utf8')) {
+    throw new Error('installed fork brief differs');
+  }
+  // An upgrade removes the 0.3.x launcher files it knows and keeps one the user edited.
+  const retired = execFileSync('git', ['show', 'd126885:skills/harvest/fork/meet-stop.sh'], { cwd: root });
+  writeFileSync(join(fork, 'meet-stop.sh'), retired);
+  writeFileSync(join(fork, 'meet-start.sh'), 'edited by the user\n');
+  install(env, '--upgrade');
+  if (JSON.stringify(readdirSync(fork).sort()) !== JSON.stringify(['fork-brief.md', 'meet-start.sh'])) {
+    throw new Error(`unexpected fork folder after an upgrade: ${readdirSync(fork)}`);
   }
   // HAR-605: the skill folder is a skills-directory plugin whose Stop hook calls the bridge's turn_ended.
   const plugin = JSON.parse(readFileSync(join(target, '.claude-plugin', 'plugin.json'), 'utf8'));
@@ -123,8 +131,8 @@ try {
   rmSync(tempHome, { recursive: true, force: true });
 }
 
-function install(env) {
-  execFileSync(process.execPath, [join(root, 'scripts', 'install.mjs'), '--runtime', 'claude-code'], {
+function install(env, ...flags) {
+  execFileSync(process.execPath, [join(root, 'scripts', 'install.mjs'), '--runtime', 'claude-code', ...flags], {
     cwd: root,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

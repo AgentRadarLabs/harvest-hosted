@@ -30,6 +30,11 @@ const MORE_TOOL = 'harvest_more';
 // HAR-605: the Claude Code Stop hook calls this after every turn (see install.mjs). The bridge answers at once and,
 // in a meeting, tells Harvest the newest line it pushed, so a turn that ended without a speak stops the fillers.
 const TURN_ENDED_TOOL = 'turn_ended';
+// A native Claude Code fork shares this process with the main session, but pushed events reach only the main session.
+// While someone listens with replay_meeting_events wait_secs, that reader has every line already, so nothing is pushed:
+// a push would wake the main session for each line, and its turn end would stop the fork's waiting sounds. The grace
+// covers the reader's work between two calls; when a reader dies, pushes come back after it.
+const READER_GRACE_MS = 60_000;
 const options = parseOptions(process.argv.slice(2));
 const token = await readToken(options.tokenEnv);
 const local = new Server(
@@ -55,6 +60,8 @@ let activeParticipantPage = null;
 let inMeeting = false;
 // The newest transcript line pushed to the client: { seq, session_id }. Cleared when the meeting ends.
 let lastPushed = null;
+let readersInFlight = 0;
+let readerSeenAt = -Infinity;
 let release = null;
 let updating;
 let updated = false;
@@ -95,10 +102,16 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
     return localToolResult({ status: 'completed', closed });
   }
 
+  const reading = name === 'replay_meeting_events' && args?.wait_secs > 0;
+  if (reading) readersInFlight += 1;
   let result;
   try {
     result = await remoteRequest((client) => client.callTool({ ...request.params, name, arguments: args }));
   } finally {
+    if (reading) {
+      readersInFlight -= 1;
+      readerSeenAt = Date.now();
+    }
     if (name === 'leave_meeting') {
       await closeParticipantPage();
       meetingEnded();
@@ -121,7 +134,7 @@ async function connectRemote() {
     if (meta?.event === 'transcript_final' && Number.isInteger(Number(meta.seq))) {
       lastPushed = { seq: Number(meta.seq), session_id: meta.session_id };
     }
-    const params = compactChannelEvent(notification.params);
+    const params = readerListens() ? null : compactChannelEvent(notification.params);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === 'meeting_disconnected') {
       await closeParticipantPage();
@@ -271,9 +284,14 @@ async function close() {
   await remote?.client.close().catch(() => undefined);
 }
 
+function readerListens() {
+  return readersInFlight > 0 || Date.now() - readerSeenAt < READER_GRACE_MS;
+}
+
 function meetingEnded() {
   inMeeting = false;
   lastPushed = null;
+  readerSeenAt = -Infinity;
   updateBetweenCalls();
 }
 
@@ -310,10 +328,11 @@ function updateBetweenCalls() {
 /**
  * Never fails and never waits on the network: the Stop hook reads this answer, so it is the empty hook output.
  * Harvest ignores the call unless a line it pushed is still unanswered (a speak already answered it).
+ * While a reader listens, a call without seen_seq is the main session's Stop hook, not the listener: ignored.
  */
 function turnEnded(args) {
   const turn = lastPushed;
-  if (turn) {
+  if (turn && !(readerListens() && args?.seen_seq === undefined)) {
     const call = { name: TURN_ENDED_TOOL, arguments: {
       seen_seq: turn.seq, ...(turn.session_id ? { session_id: turn.session_id } : {}), ...args } };
     remoteRequest((client) => client.callTool(call, undefined, { timeout: REMOTE_TIMEOUT_MS }))
@@ -331,7 +350,7 @@ function turnEndedTool() {
       type: 'object',
       properties: {
         session_id: { type: 'string', minLength: 1, maxLength: 128, description: 'Harvest meeting session. Omit when only one session is available.' },
-        seen_seq: { type: 'integer', minimum: 0, description: 'seq of the newest transcript line you read. Omit for the newest one Harvest sent.' },
+        seen_seq: { type: 'integer', minimum: 0, description: 'seq of the newest transcript line you read. Omit for the newest one Harvest sent; required while you listen with replay_meeting_events.' },
       },
       additionalProperties: false,
     },
