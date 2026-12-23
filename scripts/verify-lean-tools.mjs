@@ -3,6 +3,7 @@
 // A session start lists only the core meeting tools, answered without any request to Harvest. Every other tool
 // still works by its old name, and through harvest_more for a model that only sees the listed ones.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -11,6 +12,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const MAX_LISTED = 12;
 const requests = [];
 const calls = [];
+let jobsOn = false;
 const server = createServer(async (req, res) => {
   requests.push(`${req.method} ${req.url}`);
   if (req.url === '/client/harvest-hosted.json') { res.writeHead(404).end(); return; }
@@ -24,7 +26,8 @@ const server = createServer(async (req, res) => {
     res.setHeader('Mcp-Session-Id', 'lean');
     reply({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'lean-fixture', version: '1' } });
   } else if (message.method === 'tools/list') {
-    reply({ tools: [{ name: 'show_slide', description: 'Show slide N.', inputSchema: { type: 'object', properties: { slide: { type: 'integer' } } } }] });
+    reply({ tools: [{ name: 'show_slide', description: 'Show slide N.', inputSchema: { type: 'object', properties: { slide: { type: 'integer' } } } },
+      ...(jobsOn ? [{ name: 'update_job', description: 'Change a job.', inputSchema: { type: 'object', properties: { job_id: { type: 'string' } } } }] : [])] });
   } else if (message.method === 'tools/call') {
     calls.push(message.params);
     reply({ content: [{ type: 'text', text: `ran ${message.params.name}` }] });
@@ -46,7 +49,17 @@ try {
   const names = tools.map((tool) => tool.name);
   assert.ok(names.length <= MAX_LISTED, `${names.length} tools listed: ${names.join(', ')}`);
   for (const name of ['join_meeting', 'speak', 'leave_meeting', 'harvest_more', 'turn_ended']) assert.ok(names.includes(name), name);
-  assert.match(tools.find((tool) => tool.name === 'harvest_more').description, /take_screenshot/);
+  const more = tools.find((tool) => tool.name === 'harvest_more').description;
+  assert.match(more, /take_screenshot/);
+  assert.match(more, /\bupdate_job\b/);
+  // The snapshot always lists speak.job, so the text must say how to tell a server that ignores it.
+  const speak = tools.find((tool) => tool.name === 'speak');
+  assert.deepEqual(Object.keys(speak.inputSchema.properties.job.properties), ['id', 'state', 'eta_s']);
+  assert.deepEqual(speak.inputSchema.properties.job.properties.state.enum, ['start', 'done']);
+  assert.match(speak.description, /only if the tool update_job exists .*\{"tool":"update_job"\} finds it\) or done returns held_hand_raised; otherwise job is ignored and the result is an ordinary line/);
+  const skill = readFileSync(resolve(import.meta.dirname, '..', 'skills', 'harvest', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(skill, /only if `harvest_more` `\{"tool":"update_job"\}` finds the tool .* or a `done` line returns `held_hand_raised`\. Otherwise the result is an ordinary line/);
+  assert.doesNotMatch(skill, /`speak` has no `job`/);
   assert.ok(client.getInstructions().length <= 200, 'server instructions stay short');
   await client.callTool({ name: 'turn_ended', arguments: {} });
   await new Promise((done) => setTimeout(done, 300));
@@ -60,6 +73,13 @@ try {
   assert.deepEqual(described.structuredContent.inputSchema.properties, { slide: { type: 'integer' } });
   const shown = await client.callTool({ name: 'harvest_more', arguments: { tool: 'show_slide', arguments: { slide: 2 } } });
   assert.equal(shown.content[0].text, 'ran show_slide');
+  // The skill's check for job support: update_job is found only on a server that offers it.
+  const jobsOff = await client.callTool({ name: 'harvest_more', arguments: { tool: 'update_job' } });
+  assert.equal(jobsOff.isError, true);
+  assert.match(jobsOff.content[0].text, /No Harvest tool update_job/);
+  jobsOn = true;
+  const jobsFound = await client.callTool({ name: 'harvest_more', arguments: { tool: 'update_job' } });
+  assert.equal(jobsFound.structuredContent.tool, 'update_job');
   // Local tools stay local through harvest_more.
   const closed = await client.callTool({ name: 'harvest_more', arguments: { tool: 'close_participant_page', arguments: {} } });
   assert.equal(closed.structuredContent.closed, false);
