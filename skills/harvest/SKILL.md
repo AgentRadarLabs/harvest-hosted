@@ -230,11 +230,12 @@ not by a lock; it has your tools and your permissions. Never start another
 **No fork available** (the Agent tool has no `fork` type, forks are turned off,
 or another host such as Codex): if the host has a native background subagent that
 can use the Harvest tools and exchange messages with you while it runs, start
-one with the same prompt, plus a brief of at most 300 words on who the owner is,
-the open tasks and the decisions so far. Otherwise join in this session (Meeting
+one with the same prompt. It has none of your context, so add: read this `SKILL.md`
+first, and at most 300 words on who the owner is, the open tasks and the decisions
+so far. Otherwise join in this session (Meeting
 lifecycle below) and follow the same rules on writes and on the notes file. Join
 in this session too when the user asks for it, or when you run one-shot
-(`claude -p`), because nobody stays to receive the reports.
+(non-interactive), because nobody stays to receive the reports.
 
 1. Acknowledge the link. Every new meeting link gets a new fork: one still
    running from an earlier call must first send `MEETING FINAL`. Keep one only
@@ -260,11 +261,17 @@ in this session too when the user asks for it, or when you run one-shot
 
    Keep the agent id it returns: you need it to message and to stop the fork.
    Without a `fork/` folder next to this `SKILL.md`, leave out the "First read"
-   line; the rules in the prompt and the table below are enough.
+   line. A fork already has this skill in its context. A subagent that is not a
+   fork does not: paste into its prompt the message table and its rules (step 6),
+   the contents of the notes file (step 7), and, if it cannot read this file,
+   "Meeting behavior" and "The conversation loop".
 4. From here the meeting belongs to the fork. Do not call Harvest meeting tools
    (only the helper for a slides job calls `start_screen_share`) and do not answer
-   the room. If a Harvest channel event still reaches you, end
-   your turn without a reply: the fork hears the same line.
+   the room. If a Harvest channel event still reaches you, never
+   answer it aloud. `brain_job`: do the work yourself, as the rule on
+   `client_delegation` at the top says. `meeting_max_duration_warning`: send the
+   fork `NEWS now` with the minutes left. Anything else: end your turn; the fork
+   hears the room itself.
 5. Wait for the fork's message: `STATE active` (tell the owner you are in),
    `STATE waiting_room` (ask them to admit you from the lobby), or
    `STATE failed` (tell them in one line). A notice that the fork "is waiting on
@@ -317,7 +324,7 @@ bridge reads the saved credential.
 
 Every reply re-reads the whole context before it can speak, so a fork of a long
 session answers more slowly than a fresh session. When the owner wants the
-fastest replies, or the fork cannot start, run the call from a fresh session
+fastest replies, run the call from a fresh session
 that holds only this skill and a short brief.
 
 - Do not join yourself. Write a brief of at
@@ -397,7 +404,7 @@ https://tryharvest.ai/settings/billing/payment-method.
 There are two ways to hear the room, and picking the wrong one is the difference
 between a natural turn and a ten-second pause. A fork or any other subagent always
 uses the bounded reader: pushed events reach only the main session, and while a
-reader runs the Harvest client does not push them there.
+reader runs the Harvest client pushes only what the reader does not return.
 
 **Push (preferred when you join in your own Claude Code session).** The gateway sends one early
 `notifications/claude/channel` partial wake per continuous spoken turn, followed

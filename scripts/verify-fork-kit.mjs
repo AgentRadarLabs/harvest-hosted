@@ -21,7 +21,7 @@ for (const text of both) {
   assert.ok(brief.includes(text), `the brief lacks '${text}'`);
 }
 for (const text of ['subagent_type: "fork"', 'fork/fork-brief.md', '2.1.302', 'Codex', 'TaskStop', 'Read-only.',
-  'Otherwise join in this session']) assert.ok(drill.includes(text), `the drill lacks '${text}'`);
+  'Otherwise join in this session', 'paste into its prompt the message table']) assert.ok(drill.includes(text), `the drill lacks '${text}'`);
 for (const text of ['READ ONLY', 'to: "main"', 'wait_secs: 50', 'wait_secs: 10', 'call `turn_ended` with `seen_seq`', 'raise_hand',
   'filler lines can echo back', '{"tool": "update_job"}', 'too_many_jobs', 'verbatim', 'leave_meeting',
   '## How to ask the owner a question', 'is NOT a yes']) assert.ok(brief.includes(text), `the brief lacks '${text}'`);
@@ -29,7 +29,7 @@ assert.doesNotMatch(brief, /__[A-Z_]+__/, 'unfilled placeholder');
 
 // Agents never start another Claude process; the lean voice session is a command the user runs.
 for (const [name, text] of [['SKILL.md', skill], ['fork-brief.md', brief]]) {
-  assert.doesNotMatch(text, /claude (?:--bg|--resume|-r\b|stop|attach|logs)|--fork-session|\btmux\b|codex exec|meet-start/, `${name} starts a second session`);
+  assert.doesNotMatch(text, /claude (?:--bg|--resume|-r\b|stop|attach|logs)|claude\b[^\n`]* (?:-p|--print)\b|--fork-session|\btmux\b|codex exec|meet-start/, `${name} starts a second session`);
 }
 // Tokens, keys, private keys, emails, phone numbers, UUIDs, long hex, home paths.
 assert.doesNotMatch(brief, /hvst_(?:live|dev)_[\w-]{8,}|sk-[\w-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_\w{20,}|xox[abpr]-|-----BEGIN|[\w.%+-]+@[\w-]+\.[A-Za-z.]{2,}|\+\d[\d ()-]{8,}\d|\b[\da-f]{12,}\b|\/(?:Users|home)\/[A-Za-z]/,

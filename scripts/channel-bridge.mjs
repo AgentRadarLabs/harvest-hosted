@@ -31,10 +31,12 @@ const MORE_TOOL = 'harvest_more';
 // in a meeting, tells Harvest the newest line it pushed, so a turn that ended without a speak stops the fillers.
 const TURN_ENDED_TOOL = 'turn_ended';
 // A native Claude Code fork shares this process with the main session, but pushed events reach only the main session.
-// While someone listens with replay_meeting_events wait_secs, that reader has every line already, so nothing is pushed:
-// a push would wake the main session for each line, and its turn end would stop the fork's waiting sounds. The grace
-// covers the reader's work between two calls; when a reader dies, pushes come back after it.
-const READER_GRACE_MS = 60_000;
+// While someone listens with replay_meeting_events wait_secs, that reader gets the events below itself, so they are not
+// pushed: a push would wake the main session for each line, and its turn end would stop the fork's waiting sounds.
+// Every other event is still pushed. The grace (--reader-grace-ms) covers the reader's work between two calls; when a
+// reader dies, pushes come back after it.
+const REPLAYED_EVENTS = new Set(['transcript_final', 'transcript_partial', 'participant_joined', 'participant_left',
+  'participant_command', 'chat_received', 'speech_started', 'speech_terminal', 'share_video_ended', 'share_slide_changed']);
 const options = parseOptions(process.argv.slice(2));
 const token = await readToken(options.tokenEnv);
 const local = new Server(
@@ -62,6 +64,8 @@ let inMeeting = false;
 let lastPushed = null;
 let readersInFlight = 0;
 let readerSeenAt = -Infinity;
+// Counts ended meetings: a reader call that outlives its meeting says nothing about the next one.
+let meetingNumber = 0;
 let release = null;
 let updating;
 let updated = false;
@@ -77,7 +81,7 @@ local.onerror = (error) => {
 // Answered locally: listing tools never touches the network or starts the remote session.
 local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...CORE.tools, moreTool(), turnEndedTool()] }));
 
-local.setRequestHandler(CallToolRequestSchema, async (request) => {
+local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   let { name, arguments: args } = request.params;
   if (name === MORE_TOOL) {
     if (typeof args?.tool !== 'string') throw new Error('harvest_more needs tool: the name of a Harvest tool');
@@ -103,14 +107,16 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 
   const reading = name === 'replay_meeting_events' && args?.wait_secs > 0;
+  const meeting = meetingNumber;
   if (reading) readersInFlight += 1;
   let result;
   try {
     result = await remoteRequest((client) => client.callTool({ ...request.params, name, arguments: args }));
   } finally {
-    if (reading) {
+    if (reading && meeting === meetingNumber) {
       readersInFlight -= 1;
-      readerSeenAt = Date.now();
+      // A failed or cancelled call heard nothing, so it does not hold back pushes.
+      if (result && !result.isError && !signal.aborted) readerSeenAt = Date.now();
     }
     if (name === 'leave_meeting') {
       await closeParticipantPage();
@@ -134,7 +140,7 @@ async function connectRemote() {
     if (meta?.event === 'transcript_final' && Number.isInteger(Number(meta.seq))) {
       lastPushed = { seq: Number(meta.seq), session_id: meta.session_id };
     }
-    const params = readerListens() ? null : compactChannelEvent(notification.params);
+    const params = readerListens() && isReplayed(notification.params) ? null : compactChannelEvent(notification.params);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === 'meeting_disconnected') {
       await closeParticipantPage();
@@ -285,12 +291,22 @@ async function close() {
 }
 
 function readerListens() {
-  return readersInFlight > 0 || Date.now() - readerSeenAt < READER_GRACE_MS;
+  return readersInFlight > 0 || Date.now() - readerSeenAt < options.readerGraceMs;
+}
+
+function isReplayed({ content, meta }) {
+  if (REPLAYED_EVENTS.has(meta?.event)) return true;
+  // Lifecycle and health events share the meeting_<state> names; only the content tells them apart. Health is pushed
+  // even though the ring has it: a reader may hang on the very interruption it reports.
+  if (!meta?.event?.startsWith('meeting_')) return false;
+  try { return JSON.parse(content).type === 'meeting_lifecycle'; } catch { return false; }
 }
 
 function meetingEnded() {
   inMeeting = false;
   lastPushed = null;
+  meetingNumber += 1;
+  readersInFlight = 0;
   readerSeenAt = -Infinity;
   updateBetweenCalls();
 }
@@ -417,6 +433,7 @@ function parseOptions(values) {
     url: 'https://tryharvest.ai/mcp',
     participantGatewayUrl: 'https://gateway.tryharvest.ai',
     tokenEnv: 'HARVEST_TOKEN',
+    readerGraceMs: 60_000,
   };
   for (let index = 0; index < values.length; index += 1) {
     const value = values[index];
@@ -424,9 +441,11 @@ function parseOptions(values) {
     if (value === '--url') parsed.url = values[index + 1];
     else if (value === '--participant-gateway-url') parsed.participantGatewayUrl = values[index + 1];
     else if (value === '--token-env') parsed.tokenEnv = values[index + 1];
+    else if (value === '--reader-grace-ms') parsed.readerGraceMs = Number(values[index + 1]);
     else fail(`unknown option: ${value}`);
     index += 1;
   }
+  if (!Number.isInteger(parsed.readerGraceMs) || parsed.readerGraceMs < 0) fail('--reader-grace-ms must be milliseconds');
   validateEndpoint(parsed.url);
   validateEndpoint(parsed.participantGatewayUrl);
   if (!/^[A-Z_][A-Z0-9_]*$/.test(parsed.tokenEnv)) fail('token env name is invalid');

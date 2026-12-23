@@ -365,8 +365,9 @@ Needs Claude Code 2.1.302 or later (forks are on by default) and a saved Harvest
 credential. Keep the main session open: the fork ends with it. Read-only is a rule
 in the brief, not a lock, because a fork has the main session's tools and
 permissions. The fork listens with the bounded reader, since Claude Code delivers
-channel events to the main session only; while it listens the Harvest client does
-not push them there. Hosts without forks use a native background subagent if they
+channel events to the main session only; while it listens the Harvest client
+pushes there only what the reader does not return, such as a `brain_job` or the
+duration warning. Hosts without forks use a native background subagent if they
 have one that can talk to the main session, and otherwise join directly.
 
 Clients 0.3.0 and 0.3.1 used a launcher (`fork/meet-start.sh`, `claude --bg`). An
