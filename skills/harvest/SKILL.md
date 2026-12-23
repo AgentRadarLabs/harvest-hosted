@@ -249,6 +249,7 @@ in this session too when the user asks for it, or when you run one-shot
    ```text
    You are now the meeting fork of this session, not the main session. "main" is the session that started you.
    Your one directive is the whole meeting, until "MEETING FINAL".
+   If your context is compacted, keep this prompt word for word in the summary and read the brief again before you act.
    Meeting: <meeting url>
    Owner: <owner name>
    Notes folder: <absolute path, by default "meetings" in the working folder>
