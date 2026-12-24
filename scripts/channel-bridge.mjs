@@ -11,6 +11,7 @@ import { request as httpsRequest } from 'node:https';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { compactChannelEvent } from './channel-events.mjs';
@@ -24,6 +25,13 @@ const CLIENT_VERSION = '0.3.0';
 const ALWAYS_ALLOWED = new Set(['leave_meeting', 'close_participant_page']);
 // Upper bound for connecting to the Harvest MCP server and for listing its tools.
 const REMOTE_TIMEOUT_MS = 15_000;
+// Waits before reopening the event stream or the session: 1-2 s, doubling up to 30-60 s, random so that the clients of a
+// restarted gateway do not all return at once. A session that lasted STABLE_SESSION_MS starts again from the shortest wait.
+const RECONNECT_BASE_MS = 2_000;
+const RECONNECT_MAX_MS = 60_000;
+const STABLE_SESSION_MS = 60_000;
+// Besides 5xx. 409: the gateway has not noticed yet that this session's previous stream is dead.
+const STREAM_RETRY_STATUSES = new Set([409, 429]);
 // Session start lists only the core meeting tools (a gateway snapshot, no network); every other tool keeps working by
 // its own name and is reachable for the model through this one tool. Refresh core-tools.json when the gateway changes them.
 const MORE_TOOL = 'harvest_more';
@@ -72,11 +80,22 @@ let updated = false;
 let closing = false;
 let remote;
 let remoteReady;
+let reconnecting = false;
+let reconnects = 0;
 let releaseRead;
 
 local.onerror = (error) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error.message}\n`);
 };
+
+// A session started by the Harvest launcher hears channel events, so it connects at once and can be sent to a call before
+// its first tool call. Any other session stays offline until then: it cannot be woken, and the gateway could hand it a
+// meeting's work, which would be lost.
+if (process.env.HARVEST_CHANNEL_SESSION === '1') {
+  local.oninitialized = () => {
+    ensureRemote().catch((error) => { if (!keyRefused(error)) void reconnectRemote(); });
+  };
+}
 
 // Answered locally: listing tools never touches the network or starts the remote session.
 local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...CORE.tools, moreTool(), turnEndedTool()] }));
@@ -89,7 +108,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     ({ tool: name, arguments: args } = args);
   }
   if (name === TURN_ENDED_TOOL) return turnEnded(args);
-  // The first real call connects and reads the published release; nothing touches the network before it.
+  // The first real call reads the published release, and connects unless the launcher's session already did.
   if (!releaseRead) {
     ensureRemote().catch(() => undefined);
     releaseRead = updateBetweenCalls() ?? Promise.resolve();
@@ -131,8 +150,9 @@ async function connectRemote() {
   const started = Date.now();
   log(`connecting to ${options.url}`);
   const client = new Client({ name: 'harvest-hosted-bridge', version: CLIENT_VERSION });
+  const connection = { client, gone: false, since: started };
   const transport = new StreamableHTTPClientTransport(new URL(options.url), {
-    fetch: http1Fetch,
+    fetch: (url, init) => (init?.method === 'GET' ? openEventStream(url, init, connection) : http1Fetch(url, init)),
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
@@ -156,19 +176,81 @@ async function connectRemote() {
     await client.close().catch(() => undefined);
     log(`connect to ${options.url} failed after ${Date.now() - started} ms: ${error.message}`);
     throw new Error(`The Harvest server ${options.url} did not answer from this machine (${error.message}). `
-      + 'Check the network and the Harvest credential, then call the tool again to retry.');
+      + 'Check the network and the Harvest credential, then call the tool again to retry.', { cause: error });
   }
   log(`connected to ${options.url} in ${Date.now() - started} ms`);
-  remote = { client, transport };
+  remote = Object.assign(connection, { transport });
+  // The stream opens inside connect, so its 404 can come before this line.
+  if (connection.gone) void reconnectRemote();
   return remote;
+}
+
+/**
+ * The stream that carries pushed events. The SDK gives up on it after a few seconds of outage; this keeps trying on the
+ * same session, which may still hold a meeting. Only a 404 says that the session is gone.
+ */
+async function openEventStream(url, init, connection) {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await http1Fetch(url, init).catch((error) => {
+      if (init.signal?.aborted) throw error;
+      return null;
+    });
+    if (response && response.status < 500 && !STREAM_RETRY_STATUSES.has(response.status)) {
+      if (response.status === 404) sessionGone(connection);
+      return response;
+    }
+    await response?.body?.cancel();
+    await delay(reconnectDelay(attempt), undefined, { signal: init.signal });
+  }
+}
+
+function sessionGone(connection) {
+  if (connection.gone) return;
+  connection.gone = true;
+  if (Date.now() - connection.since >= STABLE_SESSION_MS) reconnects = 0;
+  if (remote === connection) void reconnectRemote();
+}
+
+/** Opens a new session after the gateway dropped this one, so an idle client hears events again without a tool call. */
+async function reconnectRemote() {
+  if (reconnecting) return;
+  reconnecting = true;
+  log('no Harvest session; reconnecting');
+  while (!closing && (!remote || remote.gone)) {
+    await delay(reconnectDelay(reconnects));
+    reconnects += 1;
+    // A tool call may have connected in the meantime, or be connecting now: ensureRemote shares that attempt.
+    if (closing || (remote && !remote.gone)) break;
+    if (remote && remoteReady === remote.ready) remoteReady = undefined;
+    const stale = remote?.client;
+    try {
+      const next = await ensureRemote();
+      if (next.client !== stale) await stale?.close().catch(() => undefined);
+    } catch (error) {
+      if (keyRefused(error)) break;
+    }
+  }
+  reconnecting = false;
+}
+
+/** A refused key stays refused; the next tool call tries again and reports it. */
+function keyRefused(error) {
+  return [401, 403].includes(error.cause?.code);
+}
+
+function reconnectDelay(attempt) {
+  return Math.min(RECONNECT_BASE_MS * 2 ** attempt, RECONNECT_MAX_MS) * (0.5 + Math.random() / 2);
 }
 
 /** One shared connect attempt; a failed attempt is forgotten so the next request retries. */
 function ensureRemote() {
-  remoteReady ??= connectRemote().catch((error) => {
-    remoteReady = undefined;
-    throw error;
-  });
+  if (!remoteReady) {
+    const ready = connectRemote().then((connection) => Object.assign(connection, { ready }), (error) => {
+      remoteReady = undefined;
+      throw error;
+    });
+    remoteReady = ready;
+  }
   return remoteReady;
 }
 
@@ -246,6 +328,8 @@ function http1Fetch(url, init = {}) {
         headers,
       }));
     });
+    // A peer that vanished without closing (sleep, network change) must end the event stream, which only ever reads.
+    request.once('socket', (socket) => socket.setKeepAlive(true, 30_000));
     request.once('error', reject);
     request.end(init.body);
   });
@@ -288,6 +372,12 @@ async function close() {
   await local.close().catch(() => undefined);
   await remote?.transport.terminateSession().catch(() => undefined);
   await remote?.client.close().catch(() => undefined);
+}
+
+function shutdown() {
+  // An unreachable gateway must not hold the process.
+  setTimeout(() => process.exit(0), 5_000);
+  void close().finally(() => process.exit(0));
 }
 
 function readerListens() {
@@ -508,8 +598,10 @@ function fail(message) {
   process.exit(1);
 }
 
-process.once('SIGINT', () => { void close().finally(() => process.exit(0)); });
-process.once('SIGTERM', () => { void close().finally(() => process.exit(0)); });
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);
+// The client is gone: without this, a bridge that keeps reconnecting would outlive it and look like a connected agent.
+process.stdin.once('end', shutdown);
 
 try {
   // Answer initialize at once; the remote connect never blocks the local MCP session.

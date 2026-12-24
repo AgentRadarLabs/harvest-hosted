@@ -97,7 +97,8 @@ check(
 const injected = Object.keys(record.env).filter(
   (key) => /^HARVEST_/i.test(key) && !(key in process.env),
 );
-check('no Harvest environment is injected behind the user\'s back', injected.length === 0, injected.join(','));
+check('the only Harvest environment added is the channel session marker',
+  injected.join(',') === 'HARVEST_CHANNEL_SESSION' && record.env.HARVEST_CHANNEL_SESSION === '1', injected.join(','));
 
 // Passing the flag yourself must not double it up.
 const secondRecord = resolve(workspace, 'record-2.json');

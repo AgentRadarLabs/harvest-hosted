@@ -238,11 +238,14 @@ enhancement:**
 harvest-hosted claude
 ```
 
-That is the same thing as starting Claude yourself with the scope:
+That starts Claude with the scope, as you can do yourself:
 
 ```sh
 claude --dangerously-load-development-channels server:harvest-hosted
 ```
+
+The launcher also connects to Harvest at startup, so your agent is online before
+its first tool call. Started by hand, it connects at the first Harvest call.
 
 The launcher forwards everything after `claude` untouched, runs in the
 directory you are already in, and exits with Claude's own exit code:
