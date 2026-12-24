@@ -246,6 +246,8 @@ claude --dangerously-load-development-channels server:harvest-hosted
 
 The launcher also connects to Harvest at startup, so your agent is online before
 its first tool call. Started by hand, it connects at the first Harvest call.
+The same goes for a `claude` that is a wrapper and starts Claude Code as a separate
+process, such as a Volta shim: Harvest cannot tell it from a nested Claude.
 
 The launcher forwards everything after `claude` untouched, runs in the
 directory you are already in, and exits with Claude's own exit code:

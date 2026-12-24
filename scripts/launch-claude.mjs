@@ -66,6 +66,8 @@ function claudeCommand(args) {
       if (args.some((arg) => /[\r\n]/.test(arg))) {
         throw new Error(`${shim} cannot take an argument with a line break; put the text on one line`);
       }
+      console.error(`harvest-hosted: ${shim} is not a plain npm or Scoop shim, so it runs through cmd.exe. `
+        + 'Your agent then comes online at its first Harvest call, not at startup.');
       const line = [shim.replace(CMD_META, '^$1'), ...args.map(escapeForShim)].join(' ');
       return {
         command: process.env.ComSpec || 'cmd.exe',
@@ -77,9 +79,18 @@ function claudeCommand(args) {
   return { command: 'claude.exe', args }; // reported as not found
 }
 
-/** The .exe or script that an npm-style shim passes all its arguments to: `"%dp0%\\...\\claude.exe" %*`. */
+/**
+ * The .exe or script that a shim passes all its arguments to: npm's `"%dp0%\...\claude.exe" %*`, or a full path as Scoop
+ * writes it. A full path counts only when the .cmd does nothing else: a hand-written one may set variables first.
+ */
 function shimTarget(shim, directory) {
-  const [, path] = readFileSync(shim, 'utf8').match(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|[cm]?js))"[ \t]+%\*/i) ?? [];
+  const text = readFileSync(shim, 'utf8');
+  const lines = text.split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => line && !/^@?(?:echo off$|rem(?:\s|$)|::)/i.test(line));
+  const npm = text.match(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|[cm]?js))"[ \t]+%\*/i);
+  const fullPath = lines.length === 1
+    ? lines[0].match(/^@?(?:(?:"[^"%]*\\node\.exe"|node)\s+)?"((?:[a-z]:\\|\\\\)[^"%]+\.(?:exe|[cm]?js))"\s+%\*$/i) : null;
+  const path = (npm ?? fullPath)?.[1];
   const target = path && resolve(directory, path);
   return target && existsSync(target) ? target : null;
 }

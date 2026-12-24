@@ -27,7 +27,7 @@ function check(name, condition, detail) {
 }
 
 /** A stand-in for Claude Code that writes down its argv, cwd and environment, then exits 7. */
-function makeFakeClaude(directory, recordPath, shimScript = '%~dp0fake-claude.mjs') {
+function makeFakeClaude(directory, recordPath, shim = `@"${process.execPath}" "%~dp0fake-claude.mjs" %*`) {
   const script = [
     '#!/usr/bin/env node',
     "import { readFileSync, writeFileSync } from 'node:fs';",
@@ -42,12 +42,12 @@ function makeFakeClaude(directory, recordPath, shimScript = '%~dp0fake-claude.mj
   const scriptPath = resolve(directory, 'fake-claude.mjs');
   writeFileSync(scriptPath, script);
   if (process.platform === 'win32') {
-    writeFileSync(resolve(directory, 'claude.cmd'), `@"${process.execPath}" "${shimScript}" %*\r\n`);
+    writeFileSync(resolve(directory, 'claude.cmd'), `${shim}\r\n`);
     return;
   }
-  const shim = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)} "$@"\n`;
+  const unixShim = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)} "$@"\n`;
   const shimPath = resolve(directory, 'claude');
-  writeFileSync(shimPath, shim);
+  writeFileSync(shimPath, unixShim);
   chmodSync(shimPath, 0o755);
 }
 
@@ -118,11 +118,25 @@ check('line breaks and long arguments arrive whole', long.status === 7
   && JSON.stringify(JSON.parse(readFileSync(recordPath, 'utf8')).argv.slice(2)) === JSON.stringify(longArgs), long.stderr);
 
 if (process.platform === 'win32') {
-  // A .cmd whose program the launcher cannot tell still runs through cmd.exe.
+  // A full path, as Scoop writes it, runs directly too.
+  const scoopBin = resolve(workspace, 'scoop');
+  const scoopRecord = resolve(workspace, 'record-scoop.json');
+  const scoopScript = resolve(scoopBin, 'fake-claude.mjs');
+  mkdirSync(scoopBin);
+  makeFakeClaude(scoopBin, scoopRecord, `@rem ${scoopScript}\r\n@"${process.execPath}" "${scoopScript}" %*`);
+  const scoop = spawnSync(process.execPath, [binEntry, 'claude', ...longArgs], {
+    cwd: projectDirectory, env: { ...process.env, PATH: `${scoopBin}${delimiter}${process.env.PATH}` }, encoding: 'utf8',
+  });
+  const scooped = JSON.parse(readFileSync(scoopRecord, 'utf8'));
+  check('a .cmd with a full path runs its program directly', scoop.status === 7 && scooped.marked && !scoop.stderr
+    && JSON.stringify(scooped.argv.slice(2)) === JSON.stringify(longArgs), scoop.stderr);
+
+  // A .cmd that does more than start Claude still runs through cmd.exe, so what it sets is kept.
   const oddBin = resolve(workspace, 'odd bin');
   const oddRecord = resolve(workspace, 'record-odd.json');
   mkdirSync(oddBin);
-  makeFakeClaude(oddBin, oddRecord, resolve(oddBin, 'fake-claude.mjs'));
+  makeFakeClaude(oddBin, oddRecord,
+    `@set ODD_SHIM=kept\r\n@"${process.execPath}" "${resolve(oddBin, 'fake-claude.mjs')}" %*`);
   const odd = (args) => spawnSync(process.execPath, [binEntry, 'claude', ...args], {
     cwd: projectDirectory, env: { ...process.env, PATH: `${oddBin}${delimiter}${process.env.PATH}` }, encoding: 'utf8',
   });
@@ -130,9 +144,11 @@ if (process.platform === 'win32') {
   check('an unknown .cmd refuses a line break and does not start', refused.status === 2
     && /line break/.test(refused.stderr) && !existsSync(oddRecord), `${refused.status} ${refused.stderr}`);
   // Its own process is cmd.exe, so the fake cannot find its pid in the file; only the arguments matter here.
-  odd(userArgs);
+  const warned = odd(userArgs);
+  const oddRun = JSON.parse(readFileSync(oddRecord, 'utf8'));
   check('an unknown .cmd gets the arguments unchanged',
-    JSON.stringify(JSON.parse(readFileSync(oddRecord, 'utf8')).argv.slice(2)) === JSON.stringify(userArgs));
+    JSON.stringify(oddRun.argv.slice(2)) === JSON.stringify(userArgs) && oddRun.env.ODD_SHIM === 'kept');
+  check('an unknown .cmd warns that the agent is not online at startup', /not at startup/.test(warned.stderr), warned.stderr);
 }
 
 // Passing the flag yourself must not double it up.
