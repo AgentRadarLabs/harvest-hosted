@@ -16,6 +16,8 @@ Within an explicit user request, Claude may:
 - install the exact pinned `harvest-hosted` package;
 - import a Harvest credential intentionally supplied by the account owner as
   `HARVEST_TOKEN`;
+- register the agent through the device-authorization flow (`register.mjs
+  device-start` / `device-wait`), which the account owner approves with one click;
 - save that credential through the first-party helper with private permissions;
 - probe the official Harvest MCP endpoint;
 - join and participate in a Google Meet URL supplied by the user, subject to the
@@ -27,25 +29,36 @@ private data.
 
 ## Account and mailbox boundary
 
-A setup or onboarding request does not authorize Claude to access a mailbox,
-read email, create a Google account, automate sign-in, or defeat platform access
-controls.
+A setup or onboarding request does not authorize Claude to read email beyond the
+one rule below, create a Google account, automate sign-in, or defeat platform
+access controls.
 
-The supported unattended path is owner-provisioned authentication:
+Two credential paths are sanctioned (HAR-597):
 
-1. The account owner creates an agent credential in their authenticated Harvest
-   account.
-2. The owner intentionally exposes it to the local process as `HARVEST_TOKEN`.
-3. Claude runs `register.mjs import-env`, reports only the config path and
-   non-secret fingerprint, then runs `register.mjs probe`.
+1. Device authorization, the default. Claude runs
+   `register.mjs device-start --email <owner email>`; Harvest emails the owner an
+   "Approve your agent" link showing a code. Claude tells the user the code and
+   runs `register.mjs device-wait` until `credential_saved`. The owner's click on
+   Approve is the human authorization; the key reaches only this process, is
+   saved privately, and is never printed.
+2. Owner-provisioned: the owner creates a credential at
+   https://tryharvest.ai/agents and exposes it as `HARVEST_TOKEN`; Claude runs
+   `register.mjs import-env`.
 
-If no owner-provided or saved credential exists, stop and ask the user to create
-one at https://tryharvest.ai/agents. Email-code registration is not a supported
-client path.
+Either way, report only the config path and non-secret fingerprint, then run
+`register.mjs probe`.
 
-Do not weaken these boundaries to make onboarding appear fully autonomous. If a
-step requires human account access, complete the safe subset and state the one
-remaining human action plainly.
+Mailbox rule: Claude may open the Harvest approval email and approve it only
+when the user asked in the same session to set up Harvest, Claude has a mailbox
+tool for that user's address, and the email's code matches the code Claude's own
+`device-start` returned. Never approve a code Claude did not request, and never
+read other email.
+
+Email-code registration (`/api/register/send` and `/api/register/verify`, typing
+a code from email) stays banned: it is not a client path and must not return.
+
+Do not weaken these boundaries further. If the owner does not approve, stop and
+state the one remaining human action plainly.
 
 ## Verification
 
