@@ -3,8 +3,10 @@
 // An idle bridge must hear events again by itself after the gateway drops its session: no tool call, no tight loop.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 const bridgePath = resolve(import.meta.dirname, 'channel-bridge.bundle.mjs');
 const until = async (check, what, ms = 25_000) => {
@@ -60,10 +62,13 @@ async function startGateway() {
   return gateway;
 }
 
-/** A bridge after the client's initialize, as Claude Code starts it; `launched` = by the Harvest launcher. */
-async function startBridge(gateway, launched = false) {
-  const child = spawn(process.execPath, [bridgePath, '--url', gateway.url], {
-    env: { ...process.env, HARVEST_TOKEN: `hvst_live_${'a'.repeat(43)}`, HARVEST_CHANNEL_SESSION: launched ? '1' : '' }, stdio: ['pipe', 'pipe', 'ignore'] });
+/** A bridge after the client's initialize, as Claude Code starts it. `marker` is the Harvest launcher's; `nested` starts
+ *  the bridge from another process, as a `claude -p` inside the launched session does. */
+async function startBridge(gateway, { marker = '', nested = false } = {}) {
+  const command = [bridgePath, '--url', gateway.url];
+  const child = spawn(process.execPath, nested ? ['-e',
+    `require('child_process').spawn(process.execPath, ${JSON.stringify(command)}, { stdio: 'inherit' })`] : command, {
+    env: { ...process.env, HARVEST_TOKEN: `hvst_live_${'a'.repeat(43)}`, HARVEST_CHANNEL_SESSION: marker }, stdio: ['pipe', 'pipe', 'ignore'] });
   const bridge = { child, output: '' };
   child.stdout.on('data', (chunk) => { bridge.output += chunk; });
   bridge.send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
@@ -146,9 +151,12 @@ async function launchedConnectsAtStart() {
   const gateway = await startGateway();
   const other = await startGateway();
   const bridges = [];
+  const directory = mkdtempSync(join(tmpdir(), 'harvest-marker-'));
+  const marker = join(directory, 'session');
+  writeFileSync(marker, '');
   try {
     gateway.refuse = 503;
-    bridges.push(await startBridge(gateway, true), await startBridge(other));
+    bridges.push(await startBridge(gateway, { marker }), await startBridge(other));
     await until(() => gateway.attempts.length === 2, 'startup connect is retried');
     assert.ok(gateway.attempts[1] - gateway.attempts[0] >= 900, 'the retry waits');
     // The SDK never retries a first stream that is refused, so a 409 here used to leave the bridge deaf.
@@ -161,12 +169,20 @@ async function launchedConnectsAtStart() {
     assert.equal(gateway.opened, 1, 'a 409 keeps the session');
     gateway.push('session-1', 'pushed before any call');
     await until(() => bridges[0].output.includes('pushed before any call'), 'pushed event');
-    assert.equal(other.attempts.length, 0, 'a session without channels does not connect by itself');
+
+    // A nested Claude inherits the marker, but this session has claimed it.
+    bridges.push(await startBridge(other, { marker, nested: true }));
+    await sleep(1_500);
+    assert.equal(other.attempts.length, 0, 'neither a session without channels nor a nested one connects by itself');
+    // The same Claude restarts its bridge (/mcp reconnect).
+    bridges.push(await startBridge(other, { marker }));
+    await until(() => other.sessions.get('session-1'), 'restarted bridge connects by itself');
   } finally {
-    for (const { child } of bridges) child.kill();
+    for (const { child } of bridges) { child.stdin.end(); child.kill(); }
+    rmSync(directory, { recursive: true, force: true });
     await Promise.all([gateway.close(), other.close()]);
   }
 }
 
 await Promise.all([idleRecovers(), refusedKeyStops(), launchedConnectsAtStart()]);
-console.log('PASS bridge_idle_reconnect=green launcher_start=online outage=same_session conflict=retried deploy=new_session refused_key=stops client_gone=exits');
+console.log('PASS bridge_idle_reconnect=green launcher_start=online nested=offline outage=same_session conflict=retried deploy=new_session refused_key=stops client_gone=exits');

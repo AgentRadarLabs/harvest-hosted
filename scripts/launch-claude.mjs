@@ -16,9 +16,9 @@
 // so a token can never appear in a process listing.
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, resolve } from 'node:path';
 
 const CHANNEL_SCOPE = 'server:harvest-hosted';
 const CHANNEL_FLAG = '--dangerously-load-development-channels';
@@ -46,12 +46,35 @@ export function buildClaudeArgs(userArgs, briefPath = resolve(homedir(), '.harve
   return [...args.slice(0, 2), ...voice, ...args.slice(2)];
 }
 
-export function claudeCommand(platform = process.platform) {
-  return platform === 'win32' ? 'claude.cmd' : 'claude';
+/** What to spawn. Windows: Node does not start a .cmd (npm's claude) without a shell, so cmd.exe runs it. */
+function claudeCommand(args) {
+  if (process.platform !== 'win32') return { command: 'claude', args };
+  const directories = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  for (const directory of directories) {
+    const native = resolve(directory, 'claude.exe');
+    if (existsSync(native)) return { command: native, args };
+    const shim = resolve(directory, 'claude.cmd');
+    if (existsSync(shim)) {
+      const line = [shim.replace(CMD_META, '^$1'), ...args.map(escapeForShim)].join(' ');
+      return {
+        command: process.env.ComSpec || 'cmd.exe',
+        args: ['/d', '/s', '/c', `"${line}"`],
+        windowsVerbatimArguments: true,
+      };
+    }
+  }
+  return { command: 'claude.exe', args }; // reported as not found
+}
+
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+
+/** Quotes one argument for the program, then hides it from cmd.exe twice: it reads the line, and the .cmd's %* again. */
+function escapeForShim(argument) {
+  const quoted = `"${argument.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+  return quoted.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
 }
 
 export function runClaude(userArgs, options = {}) {
-  const command = claudeCommand();
   let args;
   try {
     args = buildClaudeArgs(userArgs);
@@ -59,12 +82,21 @@ export function runClaude(userArgs, options = {}) {
     console.error(`harvest-hosted: ${error.message}`);
     process.exit(2);
   }
-  const child = spawn(command, args, {
+  const { command, ...target } = claudeCommand(args);
+  const markerDirectory = mkdtempSync(resolve(tmpdir(), 'harvest-channel-'));
+  const marker = resolve(markerDirectory, 'session');
+  writeFileSync(marker, '');
+  const finish = (code) => {
+    rmSync(markerDirectory, { recursive: true, force: true });
+    process.exit(code);
+  };
+  const child = spawn(command, target.args, {
     // No cwd override: the point is that Claude opens the directory the user is standing in.
     stdio: 'inherit',
-    // Tells the bridge that this session hears channel events, so it connects at startup. Not a credential.
-    env: { ...process.env, HARVEST_CHANNEL_SESSION: '1' },
+    // Tells this session's bridge that it hears channel events, so it connects at startup. Not a credential.
+    env: { ...process.env, HARVEST_CHANNEL_SESSION: marker },
     shell: false,
+    windowsVerbatimArguments: target.windowsVerbatimArguments,
     ...options,
   });
 
@@ -73,14 +105,14 @@ export function runClaude(userArgs, options = {}) {
       ? 'Claude Code CLI was not found in PATH — install it from https://claude.com/claude-code'
       : String(error?.message || error);
     console.error(`harvest-hosted: ${detail}`);
-    process.exit(127);
+    finish(127);
   });
 
   child.on('exit', (code, signal) => {
     // A signalled child is reported the way a shell reports it, so scripts wrapping this see the
     // same status they would have seen running Claude directly.
-    if (signal) process.exit(128 + (typeof signal === 'number' ? signal : signalNumber(signal)));
-    process.exit(code === null ? 1 : code);
+    if (signal) finish(128 + (typeof signal === 'number' ? signal : signalNumber(signal)));
+    finish(code === null ? 1 : code);
   });
 
   return child;
