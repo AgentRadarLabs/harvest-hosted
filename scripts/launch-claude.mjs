@@ -62,7 +62,8 @@ export function runClaude(userArgs, options = {}) {
   const child = spawn(command, args, {
     // No cwd override: the point is that Claude opens the directory the user is standing in.
     stdio: 'inherit',
-    env: process.env,
+    // Tells the bridge that this session hears channel events, so it connects at startup. Not a credential.
+    env: { ...process.env, HARVEST_CHANNEL_SESSION: '1' },
     shell: false,
     ...options,
   });

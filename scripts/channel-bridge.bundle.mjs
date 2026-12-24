@@ -32264,6 +32264,7 @@ var REMOTE_TIMEOUT_MS = 15e3;
 var RECONNECT_BASE_MS = 2e3;
 var RECONNECT_MAX_MS = 6e4;
 var STABLE_SESSION_MS = 6e4;
+var STREAM_RETRY_STATUSES = /* @__PURE__ */ new Set([409, 429]);
 var MORE_TOOL = "harvest_more";
 var TURN_ENDED_TOOL = "turn_ended";
 var REPLAYED_EVENTS = /* @__PURE__ */ new Set([
@@ -32316,6 +32317,13 @@ local.onerror = (error51) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error51.message}
 `);
 };
+if (process.env.HARVEST_CHANNEL_SESSION === "1") {
+  local.oninitialized = () => {
+    ensureRemote().catch((error51) => {
+      if (!keyRefused(error51)) void reconnectRemote();
+    });
+  };
+}
 local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...core_tools_default.tools, moreTool(), turnEndedTool()] }));
 local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   let { name, arguments: args } = request.params;
@@ -32400,7 +32408,7 @@ async function openEventStream(url2, init, connection) {
       if (init.signal?.aborted) throw error51;
       return null;
     });
-    if (response && response.status < 500 && response.status !== 429) {
+    if (response && response.status < 500 && !STREAM_RETRY_STATUSES.has(response.status)) {
       if (response.status === 404) sessionGone(connection);
       return response;
     }
@@ -32417,19 +32425,24 @@ function sessionGone(connection) {
 async function reconnectRemote() {
   if (reconnecting) return;
   reconnecting = true;
-  log("the Harvest session is gone; reconnecting");
-  while (!closing && remote.gone) {
+  log("no Harvest session; reconnecting");
+  while (!closing && (!remote || remote.gone)) {
     await delay(reconnectDelay(reconnects));
     reconnects += 1;
-    if (closing || !remote.gone) break;
-    if (remoteReady === remote.ready) remoteReady = void 0;
+    if (closing || remote && !remote.gone) break;
+    if (remote && remoteReady === remote.ready) remoteReady = void 0;
+    const stale = remote?.client;
     try {
-      await ensureRemote();
+      const next = await ensureRemote();
+      if (next.client !== stale) await stale?.close().catch(() => void 0);
     } catch (error51) {
-      if ([401, 403].includes(error51.cause?.code)) break;
+      if (keyRefused(error51)) break;
     }
   }
   reconnecting = false;
+}
+function keyRefused(error51) {
+  return [401, 403].includes(error51.cause?.code);
 }
 function reconnectDelay(attempt) {
   return Math.min(RECONNECT_BASE_MS * 2 ** attempt, RECONNECT_MAX_MS) * (0.5 + Math.random() / 2);

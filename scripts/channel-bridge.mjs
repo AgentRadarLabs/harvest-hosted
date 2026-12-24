@@ -30,6 +30,8 @@ const REMOTE_TIMEOUT_MS = 15_000;
 const RECONNECT_BASE_MS = 2_000;
 const RECONNECT_MAX_MS = 60_000;
 const STABLE_SESSION_MS = 60_000;
+// Besides 5xx. 409: the gateway has not noticed yet that this session's previous stream is dead.
+const STREAM_RETRY_STATUSES = new Set([409, 429]);
 // Session start lists only the core meeting tools (a gateway snapshot, no network); every other tool keeps working by
 // its own name and is reachable for the model through this one tool. Refresh core-tools.json when the gateway changes them.
 const MORE_TOOL = 'harvest_more';
@@ -86,6 +88,15 @@ local.onerror = (error) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error.message}\n`);
 };
 
+// A session started by the Harvest launcher hears channel events, so it connects at once and can be sent to a call before
+// its first tool call. Any other session stays offline until then: it cannot be woken, and the gateway could hand it a
+// meeting's work, which would be lost.
+if (process.env.HARVEST_CHANNEL_SESSION === '1') {
+  local.oninitialized = () => {
+    ensureRemote().catch((error) => { if (!keyRefused(error)) void reconnectRemote(); });
+  };
+}
+
 // Answered locally: listing tools never touches the network or starts the remote session.
 local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...CORE.tools, moreTool(), turnEndedTool()] }));
 
@@ -97,7 +108,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     ({ tool: name, arguments: args } = args);
   }
   if (name === TURN_ENDED_TOOL) return turnEnded(args);
-  // The first real call connects and reads the published release; nothing touches the network before it.
+  // The first real call reads the published release, and connects unless the launcher's session already did.
   if (!releaseRead) {
     ensureRemote().catch(() => undefined);
     releaseRead = updateBetweenCalls() ?? Promise.resolve();
@@ -184,7 +195,7 @@ async function openEventStream(url, init, connection) {
       if (init.signal?.aborted) throw error;
       return null;
     });
-    if (response && response.status < 500 && response.status !== 429) {
+    if (response && response.status < 500 && !STREAM_RETRY_STATUSES.has(response.status)) {
       if (response.status === 404) sessionGone(connection);
       return response;
     }
@@ -204,21 +215,27 @@ function sessionGone(connection) {
 async function reconnectRemote() {
   if (reconnecting) return;
   reconnecting = true;
-  log('the Harvest session is gone; reconnecting');
-  while (!closing && remote.gone) {
+  log('no Harvest session; reconnecting');
+  while (!closing && (!remote || remote.gone)) {
     await delay(reconnectDelay(reconnects));
     reconnects += 1;
     // A tool call may have connected in the meantime, or be connecting now: ensureRemote shares that attempt.
-    if (closing || !remote.gone) break;
-    if (remoteReady === remote.ready) remoteReady = undefined;
+    if (closing || (remote && !remote.gone)) break;
+    if (remote && remoteReady === remote.ready) remoteReady = undefined;
+    const stale = remote?.client;
     try {
-      await ensureRemote();
+      const next = await ensureRemote();
+      if (next.client !== stale) await stale?.close().catch(() => undefined);
     } catch (error) {
-      // A refused key stays refused; the next tool call tries again and reports it.
-      if ([401, 403].includes(error.cause?.code)) break;
+      if (keyRefused(error)) break;
     }
   }
   reconnecting = false;
+}
+
+/** A refused key stays refused; the next tool call tries again and reports it. */
+function keyRefused(error) {
+  return [401, 403].includes(error.cause?.code);
 }
 
 function reconnectDelay(attempt) {

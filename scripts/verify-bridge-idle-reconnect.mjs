@@ -16,14 +16,14 @@ const until = async (check, what, ms = 25_000) => {
 };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-/** A gateway whose sessions can be dropped, as a deploy does. `refuse` is the status initialize gets; `streamsDown` refuses every stream. */
+/** A gateway whose sessions can be dropped, as a deploy does. `refuse` is the status initialize gets; `streamStatus` the one a stream gets. */
 async function startGateway() {
-  const gateway = { sessions: new Map(), attempts: [], gets: [], opened: 0, refuse: 0, streamsDown: false };
+  const gateway = { sessions: new Map(), attempts: [], gets: [], opened: 0, refuse: 0, streamStatus: 0 };
   const server = createServer(async (req, res) => {
     const session = req.headers['mcp-session-id'];
     if (req.method === 'GET' && req.url === '/mcp') {
       gateway.gets.push({ session, at: Date.now() });
-      if (gateway.streamsDown) { res.writeHead(503).end(); return; }
+      if (gateway.streamStatus) { res.writeHead(gateway.streamStatus).end(); return; }
       if (!gateway.sessions.has(session)) { res.writeHead(404).end(); return; }
       res.writeHead(200, { 'Content-Type': 'text/event-stream' }).flushHeaders();
       gateway.sessions.set(session, res);
@@ -60,18 +60,24 @@ async function startGateway() {
   return gateway;
 }
 
-/** A bridge that made one tool call and is idle since, with its event stream open. */
-async function idleBridge(gateway) {
+/** A bridge after the client's initialize, as Claude Code starts it; `launched` = by the Harvest launcher. */
+async function startBridge(gateway, launched = false) {
   const child = spawn(process.execPath, [bridgePath, '--url', gateway.url], {
-    env: { ...process.env, HARVEST_TOKEN: `hvst_live_${'a'.repeat(43)}` }, stdio: ['pipe', 'pipe', 'ignore'] });
+    env: { ...process.env, HARVEST_TOKEN: `hvst_live_${'a'.repeat(43)}`, HARVEST_CHANNEL_SESSION: launched ? '1' : '' }, stdio: ['pipe', 'pipe', 'ignore'] });
   const bridge = { child, output: '' };
   child.stdout.on('data', (chunk) => { bridge.output += chunk; });
-  const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-  send({ id: 1, method: 'initialize', params: {
+  bridge.send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  bridge.send({ id: 1, method: 'initialize', params: {
     protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'idle-check', version: '1' } } });
   await until(() => bridge.output.includes('"id":1'), 'bridge initialize');
-  send({ method: 'notifications/initialized' });
-  send({ id: 2, method: 'tools/call', params: { name: 'list_sessions', arguments: {} } });
+  bridge.send({ method: 'notifications/initialized' });
+  return bridge;
+}
+
+/** A bridge that made one tool call and is idle since, with its event stream open. */
+async function idleBridge(gateway) {
+  const bridge = await startBridge(gateway);
+  bridge.send({ id: 2, method: 'tools/call', params: { name: 'list_sessions', arguments: {} } });
   await until(() => bridge.output.includes('"id":2'), 'first tool call');
   await until(() => gateway.sessions.get('session-1'), 'first event stream');
   return bridge;
@@ -84,7 +90,7 @@ async function idleRecovers() {
     bridge = await idleBridge(gateway);
 
     // An outage that the SDK alone gives up on (more than two tries) keeps the session: it may hold a meeting.
-    gateway.streamsDown = true;
+    gateway.streamStatus = 503;
     gateway.gets.length = 0;
     gateway.sessions.get('session-1').end();
     gateway.sessions.set('session-1', null);
@@ -92,7 +98,7 @@ async function idleRecovers() {
     for (let i = 1; i < 4; i += 1) {
       assert.ok(gateway.gets[i].at - gateway.gets[i - 1].at >= 900, 'stream retries wait');
     }
-    gateway.streamsDown = false;
+    gateway.streamStatus = 0;
     await until(() => gateway.sessions.get('session-1'), 'stream back on the same session');
     assert.equal(gateway.opened, 1, 'an outage does not open a new session');
 
@@ -135,5 +141,32 @@ async function refusedKeyStops() {
   }
 }
 
-await Promise.all([idleRecovers(), refusedKeyStops()]);
-console.log('PASS bridge_idle_reconnect=green outage=same_session deploy=new_session refused_key=stops client_gone=exits');
+/** Without any tool call: the launcher's session hears events, also when the gateway is down at first; others stay off. */
+async function launchedConnectsAtStart() {
+  const gateway = await startGateway();
+  const other = await startGateway();
+  const bridges = [];
+  try {
+    gateway.refuse = 503;
+    bridges.push(await startBridge(gateway, true), await startBridge(other));
+    await until(() => gateway.attempts.length === 2, 'startup connect is retried');
+    assert.ok(gateway.attempts[1] - gateway.attempts[0] >= 900, 'the retry waits');
+    // The SDK never retries a first stream that is refused, so a 409 here used to leave the bridge deaf.
+    gateway.streamStatus = 409;
+    gateway.refuse = 0;
+    await until(() => gateway.gets.length === 3, 'stream retries after 409');
+    for (let i = 1; i < 3; i += 1) assert.ok(gateway.gets[i].at - gateway.gets[i - 1].at >= 900, '409 retries wait');
+    gateway.streamStatus = 0;
+    await until(() => gateway.sessions.get('session-1'), 'event stream without a tool call');
+    assert.equal(gateway.opened, 1, 'a 409 keeps the session');
+    gateway.push('session-1', 'pushed before any call');
+    await until(() => bridges[0].output.includes('pushed before any call'), 'pushed event');
+    assert.equal(other.attempts.length, 0, 'a session without channels does not connect by itself');
+  } finally {
+    for (const { child } of bridges) child.kill();
+    await Promise.all([gateway.close(), other.close()]);
+  }
+}
+
+await Promise.all([idleRecovers(), refusedKeyStops(), launchedConnectsAtStart()]);
+console.log('PASS bridge_idle_reconnect=green launcher_start=online outage=same_session conflict=retried deploy=new_session refused_key=stops client_gone=exits');
