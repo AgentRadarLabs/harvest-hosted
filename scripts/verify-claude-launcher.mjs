@@ -26,8 +26,14 @@ function check(name, condition, detail) {
   console.error(`FAIL ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
+/** What npm writes for a package whose command is a script (cmd-shim 7), with `extra` where it puts a script's variables. */
+const npmShim = (extra = '') => ['@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start', 'SETLOCAL',
+  'CALL :find_dp0', extra, 'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ') ELSE (', '  SET "_prog=node"',
+  '  SET PATHEXT=%PATHEXT:;.JS;=;%', ')', '',
+  'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\fake-claude.mjs" %*'].join('\r\n');
+
 /** A stand-in for Claude Code that writes down its argv, cwd and environment, then exits 7. */
-function makeFakeClaude(directory, recordPath, shim = `@"${process.execPath}" "%~dp0fake-claude.mjs" %*`) {
+function makeFakeClaude(directory, recordPath, shim = npmShim()) {
   const script = [
     '#!/usr/bin/env node',
     "import { readFileSync, writeFileSync } from 'node:fs';",
@@ -130,6 +136,30 @@ if (process.platform === 'win32') {
   const scooped = JSON.parse(readFileSync(scoopRecord, 'utf8'));
   check('a .cmd with a full path runs its program directly', scoop.status === 7 && scooped.marked && !scoop.stderr
     && JSON.stringify(scooped.argv.slice(2)) === JSON.stringify(longArgs), scoop.stderr);
+
+  // Which .cmd files run directly, and which go through cmd.exe because they do more than start Claude.
+  const setsVariable = '@set ODD_SHIM=kept\r\n';
+  const oneCommand = `@"${process.execPath}" "%~dp0fake-claude.mjs" %*`;
+  for (const [name, shim, direct] of [
+    ['an old program in a comment', `@rem "${process.execPath}" %*\r\n:: "${process.execPath}" %*\r\n${oneCommand}`, true],
+    ['a variable set before one command', setsVariable + oneCommand, false],
+    ['an added line in an npm .cmd', npmShim('@SET ODD_SHIM=dropped by endLocal'), false],
+    ['a variable set before an npm .cmd', setsVariable + npmShim(), false],
+    ['an extra argument', `@"${process.execPath}" --no-warnings "%~dp0fake-claude.mjs" %*`, false],
+  ]) {
+    const directory = resolve(workspace, name);
+    const shimRecord = resolve(directory, 'record.json');
+    mkdirSync(directory);
+    makeFakeClaude(directory, shimRecord, shim);
+    const result = spawnSync(process.execPath, [binEntry, 'claude', ...userArgs], {
+      cwd: projectDirectory, env: { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH}` }, encoding: 'utf8',
+    });
+    const seen = existsSync(shimRecord) ? JSON.parse(readFileSync(shimRecord, 'utf8')) : null;
+    check(`${name}: ${direct ? 'runs Claude directly' : 'goes through cmd.exe'}`, seen?.marked === direct
+      && /not at startup/.test(result.stderr) === !direct
+      && JSON.stringify(seen.argv.slice(2)) === JSON.stringify(userArgs)
+      && (seen.env.ODD_SHIM === 'kept') === shim.startsWith(setsVariable), result.stderr);
+  }
 
   // A .cmd that does more than start Claude still runs through cmd.exe, so what it sets is kept.
   const oddBin = resolve(workspace, 'odd bin');
