@@ -5,7 +5,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { homedir } from 'node:os';
@@ -91,7 +91,7 @@ local.onerror = (error) => {
 // A session started by the Harvest launcher hears channel events, so it connects at once and can be sent to a call before
 // its first tool call. Any other session stays offline until then: it cannot be woken, and the gateway could hand it a
 // meeting's work, which would be lost.
-if (claimChannelSession(process.env.HARVEST_CHANNEL_SESSION)) {
+if (startedByLauncher(process.env.HARVEST_CHANNEL_SESSION)) {
   local.oninitialized = () => {
     ensureRemote().catch((error) => { if (!keyRefused(error)) void reconnectRemote(); });
   };
@@ -375,18 +375,12 @@ async function close() {
 }
 
 /**
- * The launcher's marker file is for one Claude process, but every child of that Claude inherits its path, also a nested
- * `claude -p`. The first bridge renames it to its parent's pid, so only a bridge that the same Claude starts again matches.
+ * The launcher writes the pid of the Claude it started to this file. Every child of that Claude inherits the path, but
+ * only its own bridge has that parent: a bridge of a nested `claude -p` does not, whichever starts first.
  */
-function claimChannelSession(marker) {
-  if (!marker) return false;
-  const claimed = `${marker}.${process.ppid}`;
-  try {
-    renameSync(marker, claimed);
-    return true;
-  } catch {
-    return existsSync(claimed);
-  }
+function startedByLauncher(pidFile) {
+  if (!pidFile) return false;
+  try { return readFileSync(pidFile, 'utf8') === String(process.ppid); } catch { return false; }
 }
 
 function shutdown() {

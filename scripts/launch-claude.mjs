@@ -16,9 +16,9 @@
 // so a token can never appear in a process listing.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, resolve } from 'node:path';
+import { delimiter, extname, resolve } from 'node:path';
 
 const CHANNEL_SCOPE = 'server:harvest-hosted';
 const CHANNEL_FLAG = '--dangerously-load-development-channels';
@@ -46,7 +46,10 @@ export function buildClaudeArgs(userArgs, briefPath = resolve(homedir(), '.harve
   return [...args.slice(0, 2), ...voice, ...args.slice(2)];
 }
 
-/** What to spawn. Windows: Node does not start a .cmd (npm's claude) without a shell, so cmd.exe runs it. */
+/**
+ * What to spawn. Windows: Node does not start a .cmd (npm's claude) without a shell, and cmd.exe cuts an argument at a
+ * line break and limits its length, so the program behind the .cmd runs directly. An unknown .cmd goes through cmd.exe.
+ */
 function claudeCommand(args) {
   if (process.platform !== 'win32') return { command: 'claude', args };
   const directories = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
@@ -55,6 +58,14 @@ function claudeCommand(args) {
     if (existsSync(native)) return { command: native, args };
     const shim = resolve(directory, 'claude.cmd');
     if (existsSync(shim)) {
+      const target = shimTarget(shim, directory);
+      if (target) {
+        return extname(target).toLowerCase() === '.exe' ? { command: target, args }
+          : { command: process.execPath, args: [target, ...args] };
+      }
+      if (args.some((arg) => /[\r\n]/.test(arg))) {
+        throw new Error(`${shim} cannot take an argument with a line break; put the text on one line`);
+      }
       const line = [shim.replace(CMD_META, '^$1'), ...args.map(escapeForShim)].join(' ');
       return {
         command: process.env.ComSpec || 'cmd.exe',
@@ -66,6 +77,13 @@ function claudeCommand(args) {
   return { command: 'claude.exe', args }; // reported as not found
 }
 
+/** The .exe or script that an npm-style shim passes all its arguments to: `"%dp0%\\...\\claude.exe" %*`. */
+function shimTarget(shim, directory) {
+  const [, path] = readFileSync(shim, 'utf8').match(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|[cm]?js))"[ \t]+%\*/i) ?? [];
+  const target = path && resolve(directory, path);
+  return target && existsSync(target) ? target : null;
+}
+
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
 
 /** Quotes one argument for the program, then hides it from cmd.exe twice: it reads the line, and the .cmd's %* again. */
@@ -75,30 +93,29 @@ function escapeForShim(argument) {
 }
 
 export function runClaude(userArgs, options = {}) {
-  let args;
+  let target;
   try {
-    args = buildClaudeArgs(userArgs);
+    target = claudeCommand(buildClaudeArgs(userArgs));
   } catch (error) {
     console.error(`harvest-hosted: ${error.message}`);
     process.exit(2);
   }
-  const { command, ...target } = claudeCommand(args);
-  const markerDirectory = mkdtempSync(resolve(tmpdir(), 'harvest-channel-'));
-  const marker = resolve(markerDirectory, 'session');
-  writeFileSync(marker, '');
+  const pidDirectory = mkdtempSync(resolve(tmpdir(), 'harvest-channel-'));
+  const pidFile = resolve(pidDirectory, 'claude.pid');
   const finish = (code) => {
-    rmSync(markerDirectory, { recursive: true, force: true });
+    rmSync(pidDirectory, { recursive: true, force: true });
     process.exit(code);
   };
-  const child = spawn(command, target.args, {
+  const child = spawn(target.command, target.args, {
     // No cwd override: the point is that Claude opens the directory the user is standing in.
     stdio: 'inherit',
     // Tells this session's bridge that it hears channel events, so it connects at startup. Not a credential.
-    env: { ...process.env, HARVEST_CHANNEL_SESSION: marker },
+    env: { ...process.env, HARVEST_CHANNEL_SESSION: pidFile },
     shell: false,
     windowsVerbatimArguments: target.windowsVerbatimArguments,
     ...options,
   });
+  if (child.pid) writeFileSync(pidFile, String(child.pid));
 
   child.on('error', (error) => {
     const detail = error?.code === 'ENOENT'
