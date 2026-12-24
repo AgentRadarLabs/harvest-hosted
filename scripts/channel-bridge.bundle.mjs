@@ -31073,7 +31073,7 @@ var StdioServerTransport = class {
 };
 
 // scripts/channel-bridge.mjs
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { homedir as homedir2 } from "node:os";
@@ -32317,7 +32317,7 @@ local.onerror = (error51) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error51.message}
 `);
 };
-if (process.env.HARVEST_CHANNEL_SESSION === "1") {
+if (claimChannelSession(process.env.HARVEST_CHANNEL_SESSION)) {
   local.oninitialized = () => {
     ensureRemote().catch((error51) => {
       if (!keyRefused(error51)) void reconnectRemote();
@@ -32560,6 +32560,16 @@ async function close() {
   await local.close().catch(() => void 0);
   await remote?.transport.terminateSession().catch(() => void 0);
   await remote?.client.close().catch(() => void 0);
+}
+function claimChannelSession(marker) {
+  if (!marker) return false;
+  const claimed = `${marker}.${process.ppid}`;
+  try {
+    renameSync(marker, claimed);
+    return true;
+  } catch {
+    return existsSync(claimed);
+  }
 }
 function shutdown() {
   setTimeout(() => process.exit(0), 5e3);

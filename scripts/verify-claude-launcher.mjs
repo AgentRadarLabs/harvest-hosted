@@ -8,9 +8,9 @@
 // `claude` first on PATH that records exactly what it received, and checks the recording.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { delimiter, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,16 +30,21 @@ function check(name, condition, detail) {
 function makeFakeClaude(directory, recordPath) {
   const script = [
     '#!/usr/bin/env node',
-    "import { writeFileSync } from 'node:fs';",
+    "import { existsSync, writeFileSync } from 'node:fs';",
     `writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({`,
     '  argv: process.argv.slice(2),',
     '  cwd: process.cwd(),',
     '  env: process.env,',
+    '  marked: existsSync(process.env.HARVEST_CHANNEL_SESSION),',
     '}));',
     'process.exit(7);',
   ].join('\n');
   const scriptPath = resolve(directory, 'fake-claude.mjs');
   writeFileSync(scriptPath, script);
+  if (process.platform === 'win32') {
+    writeFileSync(resolve(directory, 'claude.cmd'), `@"${process.execPath}" "%~dp0fake-claude.mjs" %*\r\n`);
+    return;
+  }
   const shim = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)} "$@"\n`;
   const shimPath = resolve(directory, 'claude');
   writeFileSync(shimPath, shim);
@@ -54,10 +59,12 @@ mkdirSync(fakeBin, { recursive: true });
 mkdirSync(projectDirectory, { recursive: true });
 makeFakeClaude(fakeBin, recordPath);
 
-const userArgs = ['--model', 'opus', '-p', 'join the meeting', '--verbose'];
+// Quotes, operators, variables and trailing backslashes are what cmd.exe would act on if they were not escaped.
+const userArgs = ['--model', 'opus', '-p', 'join the "daily" & echo injected > out.txt | more', '100% %PATH% ^caret !x!',
+  'C:\\some dir\\', '\\"', '', 'Привет', '--verbose'];
 const run = spawnSync(process.execPath, [binEntry, 'claude', ...userArgs], {
   cwd: projectDirectory,
-  env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` },
+  env: { ...process.env, PATH: `${fakeBin}${delimiter}${process.env.PATH}` },
   encoding: 'utf8',
 });
 
@@ -98,14 +105,16 @@ const injected = Object.keys(record.env).filter(
   (key) => /^HARVEST_/i.test(key) && !(key in process.env),
 );
 check('the only Harvest environment added is the channel session marker',
-  injected.join(',') === 'HARVEST_CHANNEL_SESSION' && record.env.HARVEST_CHANNEL_SESSION === '1', injected.join(','));
+  injected.join(',') === 'HARVEST_CHANNEL_SESSION' && record.marked, injected.join(','));
+check('the marker is removed when Claude exits', !existsSync(dirname(record.env.HARVEST_CHANNEL_SESSION)));
+check('no argument is run as a command', !existsSync(resolve(projectDirectory, 'out.txt')));
 
 // Passing the flag yourself must not double it up.
 const secondRecord = resolve(workspace, 'record-2.json');
 makeFakeClaude(fakeBin, secondRecord);
 spawnSync(process.execPath, [
   binEntry, 'claude', '--dangerously-load-development-channels', 'server:harvest-hosted', '--resume',
-], { cwd: projectDirectory, env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` } });
+], { cwd: projectDirectory, env: { ...process.env, PATH: `${fakeBin}${delimiter}${process.env.PATH}` } });
 const repeated = JSON.parse(readFileSync(secondRecord, 'utf8'));
 check(
   'an explicitly passed scope is not duplicated',
@@ -177,7 +186,7 @@ for (const history of ['--resume', '--continue', '-c', '--fork-session']) {
   check(`--voice refuses ${history}`, refused);
 }
 const refusedRun = spawnSync(process.execPath, [binEntry, 'claude', '--voice', '--continue'], {
-  cwd: projectDirectory, env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` }, encoding: 'utf8',
+  cwd: projectDirectory, env: { ...process.env, PATH: `${fakeBin}${delimiter}${process.env.PATH}` }, encoding: 'utf8',
 });
 check('a refused --voice exits 2 before starting Claude', refusedRun.status === 2 && /fresh session/.test(refusedRun.stderr),
   `${refusedRun.status} ${refusedRun.stderr}`);
