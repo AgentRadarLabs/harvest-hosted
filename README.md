@@ -20,8 +20,8 @@ installer process as `HARVEST_TOKEN`.
 Install the pinned tarball served by Harvest for your runtime:
 
 ```sh
-npx --yes https://tryharvest.ai/client/harvest-hosted-0.3.2.tgz --runtime codex
-npx --yes https://tryharvest.ai/client/harvest-hosted-0.3.2.tgz --runtime claude-code
+npx --yes https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz --runtime codex
+npx --yes https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz --runtime claude-code
 ```
 
 Run only the command for your runtime. The installer writes the skill and MCP
@@ -259,7 +259,7 @@ harvest-hosted claude --model opus -p "join the meeting and take notes"
 Pinned, without installing anything:
 
 ```sh
-npx --yes https://tryharvest.ai/client/harvest-hosted-0.3.2.tgz claude
+npx --yes https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz claude
 ```
 
 It puts no credential on the command line — authorization stays in the MCP
@@ -376,7 +376,7 @@ pushes there only what the reader does not return, such as a `brain_job` or the
 duration warning. Hosts without forks use a native background subagent if they
 have one that can talk to the main session, and otherwise join directly.
 
-Clients 0.3.0 and 0.3.1 used a launcher (`fork/meet-start.sh`, `claude --bg`). An
+Clients 0.3.0 to 0.3.2 used a launcher (`fork/meet-start.sh`, `claude --bg`). An
 upgrade removes it.
 
 This pattern and its isolation and read-only rules come from Vadym's
