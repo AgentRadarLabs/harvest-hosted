@@ -79,18 +79,24 @@ function claudeCommand(args) {
   return { command: 'claude.exe', args }; // reported as not found
 }
 
+// The lines npm writes before the command: for a program, and the ones it adds for a script.
+const NPM_HEAD = 'goto start|:find_dp0|set dp0=%~dp0|exit /b|:start|setlocal|call :find_dp0';
+const NPM_NODE = '|if exist "%dp0%\\node.exe" (|set "_prog=%dp0%\\node.exe"|) else (|set "_prog=node"'
+  + '|set pathext=%pathext:;.js;=;%|)';
+const NPM_PROGRAM = /^"%dp0%\\([^"%]+\.exe)"\s+%\*$/i;
+const NPM_SCRIPT = /^endlocal & goto #_undefined_# 2>nul \|\| title %comspec% & "%_prog%"\s+"%dp0%\\([^"%]+\.[cm]?js)"\s+%\*$/i;
+const ONE_COMMAND = /^@?(?:(?:"[^"%]*\\node\.exe"|node)\s+)?"(?:%~dp0\\?)?([^"%]+\.(?:exe|[cm]?js))"\s+%\*$/i;
+
 /**
- * The .exe or script that a shim passes all its arguments to: npm's `"%dp0%\...\claude.exe" %*`, or a full path as Scoop
- * writes it. A full path counts only when the .cmd does nothing else: a hand-written one may set variables first.
+ * The .exe or script behind a .cmd that npm wrote, or that is one command (Scoop). Null for anything else, also when one
+ * line differs: that line may set something Claude needs, so cmd.exe has to run it.
  */
 function shimTarget(shim, directory) {
-  const text = readFileSync(shim, 'utf8');
-  const lines = text.split(/\r?\n/).map((line) => line.trim())
+  const lines = readFileSync(shim, 'utf8').split(/\r?\n/).map((line) => line.trim())
     .filter((line) => line && !/^@?(?:echo off$|rem(?:\s|$)|::)/i.test(line));
-  const npm = text.match(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|[cm]?js))"[ \t]+%\*/i);
-  const fullPath = lines.length === 1
-    ? lines[0].match(/^@?(?:(?:"[^"%]*\\node\.exe"|node)\s+)?"((?:[a-z]:\\|\\\\)[^"%]+\.(?:exe|[cm]?js))"\s+%\*$/i) : null;
-  const path = (npm ?? fullPath)?.[1];
+  const command = lines.pop() ?? '';
+  const shape = { '': ONE_COMMAND, [NPM_HEAD]: NPM_PROGRAM, [NPM_HEAD + NPM_NODE]: NPM_SCRIPT }[lines.join('|').toLowerCase()];
+  const path = shape && command.match(shape)?.[1];
   const target = path && resolve(directory, path);
   return target && existsSync(target) ? target : null;
 }
