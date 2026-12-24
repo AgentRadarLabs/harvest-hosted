@@ -667,6 +667,26 @@ API keys, or other sensitive input. Call `close_participant_page` immediately
 when the interaction ends and always before `leave_meeting`; the URL also
 expires automatically.
 
+## Create a meeting link
+
+When someone clearly asks for a new meeting ("make me a Meet link and send it"),
+call `harvest_more` with `{ "tool": "create_meeting_link", "arguments": {} }`.
+It works in or out of a call and creates a Google Meet room in your owner's own
+Google account. Anyone with the link can join.
+
+- One call per request: every call makes another room. Give the exact `url` it
+  returns, once, where they asked for it: your own chat, or `send_chat_message`
+  for the meeting's chat. In a call, say it is in the chat; never read the link
+  aloud.
+- `connect_required`: no room was made. Send your owner the `connect_url`; they
+  click **Connect Google Meet** once, then you try again. In a call, say only
+  that Google Meet is not connected yet, and send the link to your owner, not
+  to the meeting.
+- `unknown`: say the link did not arrive, and try again only if they want.
+- Any other result: say no link was made. Never make up or guess a link.
+- It does not invite people, add a calendar event or join the room. Join it
+  with `join_meeting` only when asked. Zoom links cannot be created yet.
+
 ## Raise hand
 
 If `raise_hand` is in the tool list, call it to signal without speaking, and
