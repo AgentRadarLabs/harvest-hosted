@@ -27,22 +27,22 @@ function check(name, condition, detail) {
 }
 
 /** A stand-in for Claude Code that writes down its argv, cwd and environment, then exits 7. */
-function makeFakeClaude(directory, recordPath) {
+function makeFakeClaude(directory, recordPath, shimScript = '%~dp0fake-claude.mjs') {
   const script = [
     '#!/usr/bin/env node',
-    "import { existsSync, writeFileSync } from 'node:fs';",
+    "import { readFileSync, writeFileSync } from 'node:fs';",
     `writeFileSync(${JSON.stringify(recordPath)}, JSON.stringify({`,
     '  argv: process.argv.slice(2),',
     '  cwd: process.cwd(),',
     '  env: process.env,',
-    '  marked: existsSync(process.env.HARVEST_CHANNEL_SESSION),',
+    '  marked: readFileSync(process.env.HARVEST_CHANNEL_SESSION, "utf8") === String(process.pid),',
     '}));',
     'process.exit(7);',
   ].join('\n');
   const scriptPath = resolve(directory, 'fake-claude.mjs');
   writeFileSync(scriptPath, script);
   if (process.platform === 'win32') {
-    writeFileSync(resolve(directory, 'claude.cmd'), `@"${process.execPath}" "%~dp0fake-claude.mjs" %*\r\n`);
+    writeFileSync(resolve(directory, 'claude.cmd'), `@"${process.execPath}" "${shimScript}" %*\r\n`);
     return;
   }
   const shim = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)} "$@"\n`;
@@ -104,10 +104,36 @@ check(
 const injected = Object.keys(record.env).filter(
   (key) => /^HARVEST_/i.test(key) && !(key in process.env),
 );
-check('the only Harvest environment added is the channel session marker',
+check('the only Harvest environment added names the file with Claude\'s pid',
   injected.join(',') === 'HARVEST_CHANNEL_SESSION' && record.marked, injected.join(','));
-check('the marker is removed when Claude exits', !existsSync(dirname(record.env.HARVEST_CHANNEL_SESSION)));
+check('the pid file is removed when Claude exits', !existsSync(dirname(record.env.HARVEST_CHANNEL_SESSION)));
 check('no argument is run as a command', !existsSync(resolve(projectDirectory, 'out.txt')));
+
+// Line breaks and arguments longer than a cmd.exe line reach Claude whole.
+const longArgs = ['-p', 'first line\r\nsecond "line" & more\n', 'x'.repeat(20_000)];
+const long = spawnSync(process.execPath, [binEntry, 'claude', ...longArgs], {
+  cwd: projectDirectory, env: { ...process.env, PATH: `${fakeBin}${delimiter}${process.env.PATH}` }, encoding: 'utf8',
+});
+check('line breaks and long arguments arrive whole', long.status === 7
+  && JSON.stringify(JSON.parse(readFileSync(recordPath, 'utf8')).argv.slice(2)) === JSON.stringify(longArgs), long.stderr);
+
+if (process.platform === 'win32') {
+  // A .cmd whose program the launcher cannot tell still runs through cmd.exe.
+  const oddBin = resolve(workspace, 'odd bin');
+  const oddRecord = resolve(workspace, 'record-odd.json');
+  mkdirSync(oddBin);
+  makeFakeClaude(oddBin, oddRecord, resolve(oddBin, 'fake-claude.mjs'));
+  const odd = (args) => spawnSync(process.execPath, [binEntry, 'claude', ...args], {
+    cwd: projectDirectory, env: { ...process.env, PATH: `${oddBin}${delimiter}${process.env.PATH}` }, encoding: 'utf8',
+  });
+  const refused = odd(['-p', 'one\ntwo']);
+  check('an unknown .cmd refuses a line break and does not start', refused.status === 2
+    && /line break/.test(refused.stderr) && !existsSync(oddRecord), `${refused.status} ${refused.stderr}`);
+  // Its own process is cmd.exe, so the fake cannot find its pid in the file; only the arguments matter here.
+  odd(userArgs);
+  check('an unknown .cmd gets the arguments unchanged',
+    JSON.stringify(JSON.parse(readFileSync(oddRecord, 'utf8')).argv.slice(2)) === JSON.stringify(userArgs));
+}
 
 // Passing the flag yourself must not double it up.
 const secondRecord = resolve(workspace, 'record-2.json');
