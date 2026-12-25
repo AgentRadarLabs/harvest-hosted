@@ -31107,8 +31107,8 @@ var core_tools_default = {
   tools: [
     {
       name: "join_meeting",
-      title: "Join Google Meet or Zoom",
-      description: "Attach Harvest to exactly one Google Meet or Zoom meeting. By default this preserves the blocking v0.2 contract and returns only when the bot is active. Set async=true to return an operation_id after ECS accepts the task, then poll get_join_status for truthful Google admission state. If an agent WebSocket is already live, this adopts it and returns status=already_exists. Otherwise it starts the proven named Docker bot and returns status=started only after the post-admission say-channel hello is received. Repeating the same URL is idempotent. A different URL while a session is active returns busy_single_session. Join can take up to 210 seconds; timeouts and cancellation stop the spawned container.",
+      title: "Join Google Meet, Zoom or Microsoft Teams",
+      description: "Attach Harvest to exactly one Google Meet, Zoom or Microsoft Teams meeting. By default this preserves the blocking v0.2 contract and returns only when the bot is active. Set async=true to return an operation_id after ECS accepts the task, then poll get_join_status for truthful Google admission state. If an agent WebSocket is already live, this adopts it and returns status=already_exists. Otherwise it starts the proven named Docker bot and returns status=started only after the post-admission say-channel hello is received. Repeating the same URL is idempotent. A different URL while a session is active returns busy_single_session. Join can take up to 210 seconds; timeouts and cancellation stop the spawned container.",
       inputSchema: {
         type: "object",
         properties: {
@@ -31548,7 +31548,7 @@ var core_tools_default = {
         $schema: "http://json-schema.org/draft-07/schema#"
       },
       annotations: {
-        title: "Join Google Meet or Zoom",
+        title: "Join Google Meet, Zoom or Microsoft Teams",
         idempotentHint: true,
         openWorldHint: true
       },
@@ -31693,7 +31693,7 @@ var core_tools_default = {
     {
       name: "send_chat_message",
       title: "Send Meeting Chat Message",
-      description: "Post text or a link into the active Google Meet or Zoom meeting chat as this Harvest participant. The call completes only after the message appears in the room chat log; a rejected result includes the exact UI failure.",
+      description: "Post text or a link into the active Google Meet, Zoom or Microsoft Teams meeting chat as this Harvest participant. The call completes only after the message appears in the room chat log; a rejected result includes the exact UI failure. Keep text within 500 characters: a longer message is cut to fit, the rest is not posted, and the completed result says truncated: true. chat_delivery_not_observed means it may already be posted: do not resend it; chat_not_sent means it did not go out, so you can send it again.",
       inputSchema: {
         type: "object",
         properties: {
@@ -31810,7 +31810,7 @@ var core_tools_default = {
     {
       name: "get_meeting_participants",
       title: "Get Meeting Participants",
-      description: "Read the current Google Meet or Zoom meeting participant count and visible names from the active session. This never invents names: if the roster cannot be read or restored, it returns a rejected result. If Harvest is speaking, retry after speech completes.",
+      description: "Read the current Google Meet, Zoom or Microsoft Teams meeting participant count and visible names from the active session. This never invents names: if the roster cannot be read or restored, it returns a rejected result. If Harvest is speaking, retry after speech completes.",
       inputSchema: {
         type: "object",
         properties: {
@@ -31833,7 +31833,7 @@ var core_tools_default = {
     {
       name: "start_screen_share",
       title: "Start Harvest Screen Share",
-      description: 'Present agent-authored 1280x720 HTML in the active Google Meet or Zoom meeting: one page (html) or a whole presentation (slides, shown from slide 1; page it with show_slide). To present: in one message, first call speak with await_playback false (a 3-4 sentence opener, at most 280 characters), then this tool with neither html nor slides: an animated "Preparing your slides" screen goes up while you talk. Main session: never write slide HTML; spawn one subagent on a fast model (Sonnet or Haiku) in the background with only JSON metadata per slide, and keep talking until the slides are up. Slide subagent: write the HTML yourself and call this tool once with slides for the same session_id; never spawn another agent. Use self-contained HTML: Tailwind utility classes work (CSS is built for the classes you use), inline CSS and data images too; scripts and network requests are blocked. Success is returned only after the meeting shows its stop-sharing control. With neither html nor slides it returns status started at once and the placeholder goes up in the background, so keep talking.',
+      description: 'Present agent-authored 1280x720 HTML in the active Google Meet, Zoom or Microsoft Teams meeting: one page (html) or a whole presentation (slides, shown from slide 1; page it with show_slide). To present: in one message, first call speak with await_playback false (a 3-4 sentence opener, at most 280 characters), then this tool with neither html nor slides: an animated "Preparing your slides" screen goes up while you talk. Main session: never write slide HTML; spawn one subagent on a fast model (Sonnet or Haiku) in the background with only JSON metadata per slide, and keep talking until the slides are up. Slide subagent: write the HTML yourself and call this tool once with slides for the same session_id; never spawn another agent. Use self-contained HTML: Tailwind utility classes work (CSS is built for the classes you use), inline CSS and data images too; scripts and network requests are blocked. Success is returned only after the meeting shows its stop-sharing control. With neither html nor slides it returns status started at once and the placeholder goes up in the background, so keep talking.',
       inputSchema: {
         type: "object",
         properties: {
@@ -31869,7 +31869,7 @@ var core_tools_default = {
     },
     {
       name: "leave_meeting",
-      title: "Leave Google Meet or Zoom",
+      title: "Leave Google Meet, Zoom or Microsoft Teams",
       description: "Gracefully stop the active Harvest session and scale it to zero. A manually started container is stopped only when it uses the configured known container name and can therefore be safely adopted. If the MCP server cannot prove ownership, this returns status=not_owned and does not pretend the bot left.",
       inputSchema: {
         type: "object",
