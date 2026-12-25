@@ -4,13 +4,14 @@
 // installer with --upgrade). A release never interrupts a meeting; only a client below the published minimum is refused.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { installedRuntime } from './self-update.mjs';
 
 const bundle = resolve(import.meta.dirname, 'channel-bridge.bundle.mjs');
 const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8'));
@@ -95,6 +96,19 @@ async function startInstalledBridge(name) {
 
 const clients = [];
 try {
+  // 0. A linked config directory is still the installed copy, by its real path or the link; any other copy is not.
+  const realConfig = resolve(root, 'real-config');
+  const linkedConfig = resolve(root, 'linked-config');
+  const installed = resolve(realConfig, 'skills', 'harvest', 'channel-bridge.mjs');
+  mkdirSync(resolve(installed, '..'), { recursive: true });
+  writeFileSync(installed, '');
+  symlinkSync(realConfig, linkedConfig, 'junction'); // a junction needs no privilege on Windows; ignored elsewhere
+  const env = { CLAUDE_CONFIG_DIR: linkedConfig, CODEX_HOME: resolve(root, 'absent') };
+  assert.equal(installedRuntime(installed, env), 'claude-code', 'real bridge path, linked config directory');
+  assert.equal(installedRuntime(resolve(linkedConfig, 'skills', 'harvest', 'channel-bridge.mjs'), { ...env, CLAUDE_CONFIG_DIR: realConfig }),
+    'claude-code', 'linked bridge path, real config directory');
+  assert.equal(installedRuntime(bundle, env), null, 'a copy outside the skill directories never updates itself');
+
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
 
   // 1. A release published mid-meeting: no refusal and no update during the call; the update runs after leave.
@@ -130,7 +144,7 @@ try {
   assert.equal(installs().length, 2);
 
   assert.deepEqual(called.filter((tool) => tool === 'join_meeting').length, 2, 'the unsafe join never reached the server');
-  console.log('PASS auto_update=green in_call_uninterrupted=green unsafe_refused=green tampered_refused=green');
+  console.log('PASS auto_update=green linked_config=green in_call_uninterrupted=green unsafe_refused=green tampered_refused=green');
 } finally {
   await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
   server.closeAllConnections();

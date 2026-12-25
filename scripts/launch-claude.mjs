@@ -16,9 +16,9 @@
 // so a token can never appear in a process listing.
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, extname, resolve } from 'node:path';
 
 const CHANNEL_SCOPE = 'server:harvest-hosted';
 const CHANNEL_FLAG = '--dangerously-load-development-channels';
@@ -46,40 +46,107 @@ export function buildClaudeArgs(userArgs, briefPath = resolve(homedir(), '.harve
   return [...args.slice(0, 2), ...voice, ...args.slice(2)];
 }
 
-export function claudeCommand(platform = process.platform) {
-  return platform === 'win32' ? 'claude.cmd' : 'claude';
+/**
+ * What to spawn. Windows: Node does not start a .cmd (npm's claude) without a shell, and cmd.exe cuts an argument at a
+ * line break and limits its length, so the program behind the .cmd runs directly. An unknown .cmd goes through cmd.exe.
+ */
+function claudeCommand(args) {
+  if (process.platform !== 'win32') return { command: 'claude', args };
+  const directories = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  for (const directory of directories) {
+    const native = resolve(directory, 'claude.exe');
+    if (existsSync(native)) return { command: native, args };
+    const shim = resolve(directory, 'claude.cmd');
+    if (existsSync(shim)) {
+      const target = shimTarget(shim, directory);
+      if (target) {
+        return extname(target).toLowerCase() === '.exe' ? { command: target, args }
+          : { command: process.execPath, args: [target, ...args] };
+      }
+      if (args.some((arg) => /[\r\n]/.test(arg))) {
+        throw new Error(`${shim} cannot take an argument with a line break; put the text on one line`);
+      }
+      console.error(`harvest-hosted: ${shim} is not a plain npm or Scoop shim, so it runs through cmd.exe. `
+        + 'Your agent then comes online at its first Harvest call, not at startup.');
+      const line = [shim.replace(CMD_META, '^$1'), ...args.map(escapeForShim)].join(' ');
+      return {
+        command: process.env.ComSpec || 'cmd.exe',
+        args: ['/d', '/s', '/c', `"${line}"`],
+        windowsVerbatimArguments: true,
+      };
+    }
+  }
+  return { command: 'claude.exe', args }; // reported as not found
+}
+
+// The lines npm writes before the command: for a program, and the ones it adds for a script.
+const NPM_HEAD = 'goto start|:find_dp0|set dp0=%~dp0|exit /b|:start|setlocal|call :find_dp0';
+const NPM_NODE = '|if exist "%dp0%\\node.exe" (|set "_prog=%dp0%\\node.exe"|) else (|set "_prog=node"'
+  + '|set pathext=%pathext:;.js;=;%|)';
+const NPM_PROGRAM = /^"%dp0%\\([^"%]+\.exe)"\s+%\*$/i;
+const NPM_SCRIPT = /^endlocal & goto #_undefined_# 2>nul \|\| title %comspec% & "%_prog%"\s+"%dp0%\\([^"%]+\.[cm]?js)"\s+%\*$/i;
+const ONE_COMMAND = /^@?(?:(?:"[^"%]*\\node\.exe"|node)\s+)?"(?:%~dp0\\?)?([^"%]+\.(?:exe|[cm]?js))"\s+%\*$/i;
+
+/**
+ * The .exe or script behind a .cmd that npm wrote, or that is one command (Scoop). Null for anything else, also when one
+ * line differs: that line may set something Claude needs, so cmd.exe has to run it.
+ */
+function shimTarget(shim, directory) {
+  const lines = readFileSync(shim, 'utf8').split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => line && !/^@?(?:echo off$|rem(?:\s|$)|::)/i.test(line));
+  const command = lines.pop() ?? '';
+  const shape = { '': ONE_COMMAND, [NPM_HEAD]: NPM_PROGRAM, [NPM_HEAD + NPM_NODE]: NPM_SCRIPT }[lines.join('|').toLowerCase()];
+  const path = shape && command.match(shape)?.[1];
+  const target = path && resolve(directory, path);
+  return target && existsSync(target) ? target : null;
+}
+
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+
+/** Quotes one argument for the program, then hides it from cmd.exe twice: it reads the line, and the .cmd's %* again. */
+function escapeForShim(argument) {
+  const quoted = `"${argument.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+  return quoted.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
 }
 
 export function runClaude(userArgs, options = {}) {
-  const command = claudeCommand();
-  let args;
+  let target;
   try {
-    args = buildClaudeArgs(userArgs);
+    target = claudeCommand(buildClaudeArgs(userArgs));
   } catch (error) {
     console.error(`harvest-hosted: ${error.message}`);
     process.exit(2);
   }
-  const child = spawn(command, args, {
+  const pidDirectory = mkdtempSync(resolve(tmpdir(), 'harvest-channel-'));
+  const pidFile = resolve(pidDirectory, 'claude.pid');
+  const finish = (code) => {
+    rmSync(pidDirectory, { recursive: true, force: true });
+    process.exit(code);
+  };
+  const child = spawn(target.command, target.args, {
     // No cwd override: the point is that Claude opens the directory the user is standing in.
     stdio: 'inherit',
-    env: process.env,
+    // Tells this session's bridge that it hears channel events, so it connects at startup. Not a credential.
+    env: { ...process.env, HARVEST_CHANNEL_SESSION: pidFile },
     shell: false,
+    windowsVerbatimArguments: target.windowsVerbatimArguments,
     ...options,
   });
+  if (child.pid) writeFileSync(pidFile, String(child.pid));
 
   child.on('error', (error) => {
     const detail = error?.code === 'ENOENT'
       ? 'Claude Code CLI was not found in PATH — install it from https://claude.com/claude-code'
       : String(error?.message || error);
     console.error(`harvest-hosted: ${detail}`);
-    process.exit(127);
+    finish(127);
   });
 
   child.on('exit', (code, signal) => {
     // A signalled child is reported the way a shell reports it, so scripts wrapping this see the
     // same status they would have seen running Claude directly.
-    if (signal) process.exit(128 + (typeof signal === 'number' ? signal : signalNumber(signal)));
-    process.exit(code === null ? 1 : code);
+    if (signal) finish(128 + (typeof signal === 'number' ? signal : signalNumber(signal)));
+    finish(code === null ? 1 : code);
   });
 
   return child;

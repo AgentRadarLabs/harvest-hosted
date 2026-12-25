@@ -30107,13 +30107,13 @@ var StreamableHTTPClientTransport = class {
       this.onerror?.(new Error(`Maximum reconnection attempts (${maxRetries}) exceeded.`));
       return;
     }
-    const delay = this._getNextReconnectionDelay(attemptCount);
+    const delay2 = this._getNextReconnectionDelay(attemptCount);
     this._reconnectionTimeout = setTimeout(() => {
       this._startOrAuthSse(options2).catch((error51) => {
         this.onerror?.(new Error(`Failed to reconnect SSE stream: ${error51 instanceof Error ? error51.message : String(error51)}`));
         this._scheduleReconnection(options2, attemptCount + 1);
       });
-    }, delay);
+    }, delay2);
   }
   _handleSseStream(stream, options2, isReconnectable) {
     if (!stream) {
@@ -31079,6 +31079,7 @@ import { request as httpsRequest } from "node:https";
 import { homedir as homedir2 } from "node:os";
 import { resolve as resolve2 } from "node:path";
 import { Readable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 // scripts/channel-events.mjs
@@ -32065,12 +32066,12 @@ var ParticipantPageTunnel = class {
     if (this.closed || this.socket !== socket || this.reconnectTimer) return;
     this.socket = null;
     const delays = [250, 500, 1e3, 2e3, 4e3];
-    const delay = delays[Math.min(this.reconnectAttempt, delays.length - 1)];
+    const delay2 = delays[Math.min(this.reconnectAttempt, delays.length - 1)];
     this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       void this.connect().catch(() => this.scheduleReconnect(this.socket));
-    }, delay);
+    }, delay2);
   }
   async handleMessage(data) {
     let message;
@@ -32188,7 +32189,7 @@ function validateRegistration(value) {
 // scripts/self-update.mjs
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -32199,13 +32200,20 @@ function versionBelow(version2, required2) {
   const index = need.findIndex((part, i) => (have[i] ?? 0) !== part);
   return index >= 0 && (have[index] ?? 0) < need[index];
 }
+function realPath(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
 function installedRuntime(bridgePath, env = process.env) {
-  const directory = dirname(resolve(bridgePath));
+  const directory = dirname(realPath(resolve(bridgePath)));
   const homes = {
     "claude-code": resolve(env.CLAUDE_CONFIG_DIR || resolve(homedir(), ".claude"), "skills", "harvest"),
     codex: resolve(env.CODEX_HOME || resolve(homedir(), ".codex"), "skills", "harvest")
   };
-  return Object.keys(homes).find((runtime) => homes[runtime] === directory) ?? null;
+  return Object.keys(homes).find((runtime) => realPath(homes[runtime]) === directory) ?? null;
 }
 async function fetchRelease(url2, fetchImpl) {
   const response = await fetchImpl(url2, { signal: AbortSignal.timeout(1e4) });
@@ -32253,8 +32261,24 @@ function extractTar(tar, root) {
 var CLIENT_VERSION = "0.3.0";
 var ALWAYS_ALLOWED = /* @__PURE__ */ new Set(["leave_meeting", "close_participant_page"]);
 var REMOTE_TIMEOUT_MS = 15e3;
+var RECONNECT_BASE_MS = 2e3;
+var RECONNECT_MAX_MS = 6e4;
+var STABLE_SESSION_MS = 6e4;
+var STREAM_RETRY_STATUSES = /* @__PURE__ */ new Set([409, 429]);
 var MORE_TOOL = "harvest_more";
 var TURN_ENDED_TOOL = "turn_ended";
+var REPLAYED_EVENTS = /* @__PURE__ */ new Set([
+  "transcript_final",
+  "transcript_partial",
+  "participant_joined",
+  "participant_left",
+  "participant_command",
+  "chat_received",
+  "speech_started",
+  "speech_terminal",
+  "share_video_ended",
+  "share_slide_changed"
+]);
 var options = parseOptions(process.argv.slice(2));
 var token = await readToken(options.tokenEnv);
 var local = new Server(
@@ -32277,19 +32301,31 @@ var channelNotificationSchema = external_exports.object({
 var activeParticipantPage = null;
 var inMeeting = false;
 var lastPushed = null;
+var readersInFlight = 0;
+var readerSeenAt = -Infinity;
+var meetingNumber = 0;
 var release = null;
 var updating;
 var updated = false;
 var closing = false;
 var remote;
 var remoteReady;
+var reconnecting = false;
+var reconnects = 0;
 var releaseRead;
 local.onerror = (error51) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error51.message}
 `);
 };
+if (startedByLauncher(process.env.HARVEST_CHANNEL_SESSION)) {
+  local.oninitialized = () => {
+    ensureRemote().catch((error51) => {
+      if (!keyRefused(error51)) void reconnectRemote();
+    });
+  };
+}
 local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...core_tools_default.tools, moreTool(), turnEndedTool()] }));
-local.setRequestHandler(CallToolRequestSchema, async (request) => {
+local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   let { name, arguments: args } = request.params;
   if (name === MORE_TOOL) {
     if (typeof args?.tool !== "string") throw new Error("harvest_more needs tool: the name of a Harvest tool");
@@ -32310,10 +32346,17 @@ local.setRequestHandler(CallToolRequestSchema, async (request) => {
     const closed = await closeParticipantPage();
     return localToolResult({ status: "completed", closed });
   }
+  const reading = name === "replay_meeting_events" && args?.wait_secs > 0;
+  const meeting = meetingNumber;
+  if (reading) readersInFlight += 1;
   let result;
   try {
     result = await remoteRequest((client) => client.callTool({ ...request.params, name, arguments: args }));
   } finally {
+    if (reading && meeting === meetingNumber) {
+      readersInFlight -= 1;
+      if (result && !result.isError && !signal.aborted) readerSeenAt = Date.now();
+    }
     if (name === "leave_meeting") {
       await closeParticipantPage();
       meetingEnded();
@@ -32326,8 +32369,9 @@ async function connectRemote() {
   const started = Date.now();
   log(`connecting to ${options.url}`);
   const client = new Client({ name: "harvest-hosted-bridge", version: CLIENT_VERSION });
+  const connection = { client, gone: false, since: started };
   const transport = new StreamableHTTPClientTransport(new URL(options.url), {
-    fetch: http1Fetch,
+    fetch: (url2, init) => init?.method === "GET" ? openEventStream(url2, init, connection) : http1Fetch(url2, init),
     requestInit: { headers: { Authorization: `Bearer ${token}` } }
   });
   client.setNotificationHandler(channelNotificationSchema, async (notification) => {
@@ -32335,7 +32379,7 @@ async function connectRemote() {
     if (meta3?.event === "transcript_final" && Number.isInteger(Number(meta3.seq))) {
       lastPushed = { seq: Number(meta3.seq), session_id: meta3.session_id };
     }
-    const params = compactChannelEvent(notification.params);
+    const params = readerListens() && isReplayed(notification.params) ? null : compactChannelEvent(notification.params);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === "meeting_disconnected") {
       await closeParticipantPage();
@@ -32351,17 +32395,66 @@ async function connectRemote() {
   } catch (error51) {
     await client.close().catch(() => void 0);
     log(`connect to ${options.url} failed after ${Date.now() - started} ms: ${error51.message}`);
-    throw new Error(`The Harvest server ${options.url} did not answer from this machine (${error51.message}). Check the network and the Harvest credential, then call the tool again to retry.`);
+    throw new Error(`The Harvest server ${options.url} did not answer from this machine (${error51.message}). Check the network and the Harvest credential, then call the tool again to retry.`, { cause: error51 });
   }
   log(`connected to ${options.url} in ${Date.now() - started} ms`);
-  remote = { client, transport };
+  remote = Object.assign(connection, { transport });
+  if (connection.gone) void reconnectRemote();
   return remote;
 }
+async function openEventStream(url2, init, connection) {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await http1Fetch(url2, init).catch((error51) => {
+      if (init.signal?.aborted) throw error51;
+      return null;
+    });
+    if (response && response.status < 500 && !STREAM_RETRY_STATUSES.has(response.status)) {
+      if (response.status === 404) sessionGone(connection);
+      return response;
+    }
+    await response?.body?.cancel();
+    await delay(reconnectDelay(attempt), void 0, { signal: init.signal });
+  }
+}
+function sessionGone(connection) {
+  if (connection.gone) return;
+  connection.gone = true;
+  if (Date.now() - connection.since >= STABLE_SESSION_MS) reconnects = 0;
+  if (remote === connection) void reconnectRemote();
+}
+async function reconnectRemote() {
+  if (reconnecting) return;
+  reconnecting = true;
+  log("no Harvest session; reconnecting");
+  while (!closing && (!remote || remote.gone)) {
+    await delay(reconnectDelay(reconnects));
+    reconnects += 1;
+    if (closing || remote && !remote.gone) break;
+    if (remote && remoteReady === remote.ready) remoteReady = void 0;
+    const stale = remote?.client;
+    try {
+      const next = await ensureRemote();
+      if (next.client !== stale) await stale?.close().catch(() => void 0);
+    } catch (error51) {
+      if (keyRefused(error51)) break;
+    }
+  }
+  reconnecting = false;
+}
+function keyRefused(error51) {
+  return [401, 403].includes(error51.cause?.code);
+}
+function reconnectDelay(attempt) {
+  return Math.min(RECONNECT_BASE_MS * 2 ** attempt, RECONNECT_MAX_MS) * (0.5 + Math.random() / 2);
+}
 function ensureRemote() {
-  remoteReady ??= connectRemote().catch((error51) => {
-    remoteReady = void 0;
-    throw error51;
-  });
+  if (!remoteReady) {
+    const ready = connectRemote().then((connection) => Object.assign(connection, { ready }), (error51) => {
+      remoteReady = void 0;
+      throw error51;
+    });
+    remoteReady = ready;
+  }
   return remoteReady;
 }
 async function remoteRequest(operation) {
@@ -32427,6 +32520,7 @@ function http1Fetch(url2, init = {}) {
         headers
       }));
     });
+    request.once("socket", (socket) => socket.setKeepAlive(true, 3e4));
     request.once("error", reject);
     request.end(init.body);
   });
@@ -32467,9 +32561,36 @@ async function close() {
   await remote?.transport.terminateSession().catch(() => void 0);
   await remote?.client.close().catch(() => void 0);
 }
+function startedByLauncher(pidFile) {
+  if (!pidFile) return false;
+  try {
+    return readFileSync(pidFile, "utf8") === String(process.ppid);
+  } catch {
+    return false;
+  }
+}
+function shutdown() {
+  setTimeout(() => process.exit(0), 5e3);
+  void close().finally(() => process.exit(0));
+}
+function readerListens() {
+  return readersInFlight > 0 || Date.now() - readerSeenAt < options.readerGraceMs;
+}
+function isReplayed({ content, meta: meta3 }) {
+  if (REPLAYED_EVENTS.has(meta3?.event)) return true;
+  if (!meta3?.event?.startsWith("meeting_")) return false;
+  try {
+    return JSON.parse(content).type === "meeting_lifecycle";
+  } catch {
+    return false;
+  }
+}
 function meetingEnded() {
   inMeeting = false;
   lastPushed = null;
+  meetingNumber += 1;
+  readersInFlight = 0;
+  readerSeenAt = -Infinity;
   updateBetweenCalls();
 }
 function updateBetweenCalls() {
@@ -32506,7 +32627,7 @@ function updateBetweenCalls() {
 }
 function turnEnded(args) {
   const turn = lastPushed;
-  if (turn) {
+  if (turn && !(readerListens() && args?.seen_seq === void 0)) {
     const call = { name: TURN_ENDED_TOOL, arguments: {
       seen_seq: turn.seq,
       ...turn.session_id ? { session_id: turn.session_id } : {},
@@ -32524,7 +32645,7 @@ function turnEndedTool() {
       type: "object",
       properties: {
         session_id: { type: "string", minLength: 1, maxLength: 128, description: "Harvest meeting session. Omit when only one session is available." },
-        seen_seq: { type: "integer", minimum: 0, description: "seq of the newest transcript line you read. Omit for the newest one Harvest sent." }
+        seen_seq: { type: "integer", minimum: 0, description: "seq of the newest transcript line you read. Omit for the newest one Harvest sent; required while you listen with replay_meeting_events." }
       },
       additionalProperties: false
     },
@@ -32580,7 +32701,8 @@ function parseOptions(values) {
   const parsed = {
     url: "https://tryharvest.ai/mcp",
     participantGatewayUrl: "https://gateway.tryharvest.ai",
-    tokenEnv: "HARVEST_TOKEN"
+    tokenEnv: "HARVEST_TOKEN",
+    readerGraceMs: 6e4
   };
   for (let index = 0; index < values.length; index += 1) {
     const value = values[index];
@@ -32588,9 +32710,11 @@ function parseOptions(values) {
     if (value === "--url") parsed.url = values[index + 1];
     else if (value === "--participant-gateway-url") parsed.participantGatewayUrl = values[index + 1];
     else if (value === "--token-env") parsed.tokenEnv = values[index + 1];
+    else if (value === "--reader-grace-ms") parsed.readerGraceMs = Number(values[index + 1]);
     else fail(`unknown option: ${value}`);
     index += 1;
   }
+  if (!Number.isInteger(parsed.readerGraceMs) || parsed.readerGraceMs < 0) fail("--reader-grace-ms must be milliseconds");
   validateEndpoint(parsed.url);
   validateEndpoint(parsed.participantGatewayUrl);
   if (!/^[A-Z_][A-Z0-9_]*$/.test(parsed.tokenEnv)) fail("token env name is invalid");
@@ -32651,12 +32775,9 @@ function fail(message) {
   log(message);
   process.exit(1);
 }
-process.once("SIGINT", () => {
-  void close().finally(() => process.exit(0));
-});
-process.once("SIGTERM", () => {
-  void close().finally(() => process.exit(0));
-});
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
+process.stdin.once("end", shutdown);
 try {
   await local.connect(new StdioServerTransport());
 } catch (error51) {

@@ -238,11 +238,16 @@ enhancement:**
 harvest-hosted claude
 ```
 
-That is the same thing as starting Claude yourself with the scope:
+That starts Claude with the scope, as you can do yourself:
 
 ```sh
 claude --dangerously-load-development-channels server:harvest-hosted
 ```
+
+The launcher also connects to Harvest at startup, so your agent is online before
+its first tool call. Started by hand, it connects at the first Harvest call.
+The same goes for a `claude` that is a wrapper and starts Claude Code as a separate
+process, such as a Volta shim: Harvest cannot tell it from a nested Claude.
 
 The launcher forwards everything after `claude` untouched, runs in the
 directory you are already in, and exits with Claude's own exit code:
@@ -345,27 +350,34 @@ marketplace installs tools and the skill; plugin installation alone does not
 prove Channels scope. Use the existing user-scoped installer and launcher for
 the verified `server:harvest-hosted` Channels route.
 
-#### Join as a fork (recommended for Claude Code)
+#### Join as a fork (default)
 
-The Claude Code install also puts a small kit in `~/.claude/skills/harvest/fork/`.
 When you send your agent a meeting link, it does not join from the session you
-talk to: `fork/meet-start.sh` forks that session (`claude --bg --resume <id>
---fork-session`) into a background session that keeps the whole context, loads
-only the Harvest MCP server, runs with crons, hooks and project settings off,
-stays read-only, and sends its join state and a final notes file
-(`MEETING FINAL: <path>`) back to your main session. Every write and every longer
-lookup goes to the main session as a `JOB` message and comes back as a `RESULT`;
-the main session can also send `NEWS`, and the fork can `CANCEL` a job. While a
+talk to. In Claude Code it starts a native fork of that session (the Agent tool
+with `subagent_type: "fork"`): a background copy that keeps the whole context and
+only runs the meeting. No second Claude process, no tmux, no start flags. Crons,
+loops, channels and your inbox stay with the main session. The fork follows
+`~/.claude/skills/harvest/fork/fork-brief.md`: it is read-only, sends its join
+state, and hands every write and every longer lookup to the main session as a
+`JOB` message that comes back as a `RESULT`. The main session can also send
+`NEWS`, and the fork can `CANCEL` a job. Both can ask each other (`ASK`, `ANSWER`)
+and share what they learn (`UPDATE` from the fork, `CONTEXT` from the main session). After the meeting it writes one notes
+file and sends `MEETING FINAL: <path>`; the main session then stops it. While a
 job is open the meeting tile shows "Working…", and the result waits until the room
 is free (needs `HARVEST_AGENT_JOBS` on the gateway and the body; without it the
-messages work the same and the tile shows nothing). With all hooks off the fork calls
-`turn_ended` itself when it decides not to answer, which stops the waiting sounds
-only where the gateway runs with `HARVEST_PUSH_TURN_END=true`. `fork/meet-stop.sh`
-stops it, and `bash fork/selftest.sh` checks the kit offline. The skill's
-"Claude Code: join as a fork" section is the full drill.
+messages work the same and the tile shows nothing).
 
-Supported: macOS and Linux, and Windows inside WSL; native Windows is not tested
-yet. Needs Claude Code with `claude --bg` and a saved Harvest credential.
+Needs Claude Code 2.1.302 or later (forks are on by default) and a saved Harvest
+credential. Keep the main session open: the fork ends with it. Read-only is a rule
+in the brief, not a lock, because a fork has the main session's tools and
+permissions. The fork listens with the bounded reader, since Claude Code delivers
+channel events to the main session only; while it listens the Harvest client
+pushes there only what the reader does not return, such as a `brain_job` or the
+duration warning. Hosts without forks use a native background subagent if they
+have one that can talk to the main session, and otherwise join directly.
+
+Clients 0.3.0 and 0.3.1 used a launcher (`fork/meet-start.sh`, `claude --bg`). An
+upgrade removes it.
 
 This pattern and its isolation and read-only rules come from Vadym's
 `harvest-meeting-agent` skill. Thank you, Vadym.
