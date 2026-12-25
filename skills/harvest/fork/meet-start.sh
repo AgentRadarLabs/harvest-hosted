@@ -7,7 +7,8 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage: meet-start.sh <meeting url> | --dry
-       meeting url: https://meet.google.com/xxx-xxxx-xxx or a Zoom https://[sub.]zoom.us/j/<id> or /w/<id> link
+       meeting url: https://meet.google.com/xxx-xxxx-xxx, a Zoom https://[sub.]zoom.us/j/<id> or /w/<id> link,
+                    or a Microsoft Teams invite link (/l/meetup-join/..., /meet/<id>); put the link in quotes
 env:   REPORT_TO  (required) the main session's own name: its row in ListAgents, never "main"
        FORK_FROM  (default $CLAUDE_CODE_SESSION_ID) session to fork, i.e. the caller
        OWNER (the person the main session works for)  SESSION_NAME (harvest-meet)
@@ -48,10 +49,13 @@ mkdir -p "$STATE_POSIX" "$NOTES_POSIX/$S-files"
 STATE="$(native "$STATE_POSIX")"; NOTES="$(native "$NOTES_POSIX")"; SCRATCH="$NOTES/$S-files"
 
 model_id="${MODEL%\[1m\]}"
+# Teams invite links: the long form, the short form with a passcode, and the launcher page Outlook wraps the long form in.
+teams_url='^https://teams\.(microsoft\.com|live\.com|cloud\.microsoft)/(l/meetup-join/19(:|%3[Aa])meeting_[A-Za-z0-9_-]+(@|%40)thread\.(v2|skype|tacv2)(/[0-9]+)?|meet/[0-9]{9,17}|dl/launcher/launcher\.html)([?][A-Za-z0-9=_.&%:@/+~-]*)?$'
 if [ "$URL" = --dry ]; then
   TASK="DRY CHECK, do not join any meeting: confirm the harvest-hosted tools are visible, call list_sessions once, run ListAgents and CronList (create/delete nothing; say if the cron tool is missing), then report the MCP servers you have, the job count, the session list and agent names to $MAIN via SendMessage (first line: STATE dry) and stop."
 elif [[ "$URL" =~ ^https://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}([?][A-Za-z0-9=_.\&-]*)?$ \
-     || "$URL" =~ ^https://([a-z0-9-]+\.)?zoom\.us/[jw]/[0-9]{9,12}([?][A-Za-z0-9=_.\&-]*)?$ ]]; then
+     || "$URL" =~ ^https://([a-z0-9-]+\.)?zoom\.us/[jw]/[0-9]{9,12}([?][A-Za-z0-9=_.\&-]*)?$ \
+     || "$URL" =~ $teams_url ]]; then
   TASK="Join this meeting via Harvest: $URL
 Follow the Harvest skill: list_sessions once, join_meeting async=true (agent_model ${model_id:-<your own model id>}), poll get_join_status every 5-10 s up to 210 s, continue only at active. Report STATE active, STATE waiting_room or STATE failed to $MAIN via SendMessage."
 else usage; fi

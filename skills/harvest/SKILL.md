@@ -1,6 +1,6 @@
 ---
 name: harvest
-description: Join a user-authorized Google Meet or Zoom meeting with Harvest (hear, speak, chat, participants, screen) or install and connect Harvest.
+description: Join a user-authorized Google Meet, Zoom or Microsoft Teams meeting with Harvest (hear, speak, chat, participants, screen) or install and connect Harvest.
 ---
 
 # Harvest meeting mode
@@ -99,13 +99,19 @@ Learned from real calls. These rules win over anything longer below.
 
 ## Before joining
 
-1. Require one valid meeting URL from the user: Google Meet, or Zoom
+1. Require one valid meeting URL from the user: Google Meet, Zoom
    (`zoom.us/j/...`, `zoom.us/w/...`, or a company subdomain such as
-   `us02web.zoom.us/j/...`; keep the `pwd` passcode if the link has one).
-   Microsoft Teams is not supported; tell the user so and stop. On Zoom the
+   `us02web.zoom.us/j/...`; keep the `pwd` passcode if the link has one), or
+   Microsoft Teams (`teams.microsoft.com/l/meetup-join/...`,
+   `teams.microsoft.com/meet/...` or `teams.live.com/meet/...`; pass the full
+   link from the invite and keep the `p` passcode if it has one).
+   Discord is not supported; tell the user so and stop. On Zoom the
    bot joins like a person through the Zoom web client, so the host may need
-   to admit it from the waiting room. The same tools work on Zoom: speak,
-   chat, participants, hand, reactions, screen share and screenshot.
+   to admit it from the waiting room. On Teams it joins as a guest, with no
+   Microsoft account, so the organizer may need to admit it from the lobby; if
+   the organizer does not let people without an account join, it cannot get in.
+   The same tools work on Zoom and Teams: speak, chat, participants, hand,
+   reactions, screen share and screenshot.
 2. Confirm `HARVEST_TOKEN` or a saved Harvest credential exists without
    printing or reading its value aloud.
 3. Use `scripts/register.mjs` from the clone, or the
@@ -238,7 +244,7 @@ tested). It needs Claude Code with background sessions (`claude --bg`; run
    runs, stop it first with `bash fork/meet-stop.sh`, after it saved its notes.
 2. From your own working folder (a conversation forks only from its own
    folder), run with Bash `run_in_background: true`:
-   `REPORT_TO=<your ListAgents name> OWNER="<owner name>" MODEL=<your model id> bash <this skill folder>/fork/meet-start.sh <meeting url>`
+   `REPORT_TO=<your ListAgents name> OWNER="<owner name>" MODEL=<your model id> bash <this skill folder>/fork/meet-start.sh "<meeting url>"`
    - `REPORT_TO`: your own row in `ListAgents`, never "main" (inside the fork,
      "main" is the fork itself).
    - `MODEL`: your own model id, so the fork answers like you. Without it the

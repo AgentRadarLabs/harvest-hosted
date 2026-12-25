@@ -19,12 +19,18 @@ if (s.disableAllHooks !== true) throw new Error("hooks must be off in the fork")
 export REPORT_TO=test-main CLAUDE_CODE_SESSION_ID=00000000-0000-0000-0000-000000000000
 unset FORK_FROM MODEL SESSION_NAME UNSET_ENV OWNER || true
 for u in https://meet.google.com/abc-defg-hij "https://meet.google.com/abc-defg-hij?authuser=1" \
-  https://zoom.us/j/1234567890 "https://us02web.zoom.us/j/12345678901?pwd=aBc.12" https://zoom.us/w/123456789 --dry; do
+  https://zoom.us/j/1234567890 "https://us02web.zoom.us/j/12345678901?pwd=aBc.12" https://zoom.us/w/123456789 --dry \
+  "https://teams.microsoft.com/l/meetup-join/19%3ameeting_AbC-123_xyz%40thread.v2/0?context=%7b%22Tid%22%3a%22a-1%22%7d" \
+  "https://teams.microsoft.com/meet/2345678901234?p=AbC123&utm_source=x" https://teams.live.com/meet/9345678901234 \
+  "https://teams.microsoft.com/dl/launcher/launcher.html?url=%2F_%23%2Fl%2Fmeetup-join%2F19%3ameeting_AbC123xyz%40thread.v2%2F0&type=meetup-join"; do
   bash meet-start.sh "$u" >/dev/null 2>&1 || bad "rejected good input $u"
 done
 for u in "" http://meet.google.com/abc-defg-hij https://meet.google.com.evil.io/abc-defg-hij \
   https://meet.google.com/abc-defg-hijk "https://meet.google.com/abc-defg-hij;rm -rf ~" https://zoom.us.evil.io/j/1234567890 \
-  "https://zoom.us/j/1234567890?pwd=a b" https://teams.microsoft.com/l/meetup-join/x; do
+  "https://zoom.us/j/1234567890?pwd=a b" https://teams.microsoft.com/l/meetup-join/x \
+  https://teams.microsoft.com.evil.io/meet/2345678901234 https://teams.microsoft.com/meet/12 \
+  "https://teams.microsoft.com/meet/2345678901234?p=a b" "https://teams.microsoft.com/meet/2345678901234?p=a;id" \
+  "https://discord.com/channels/123456789012345678/123456789012345678"; do
   rc=0; bash meet-start.sh "$u" >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 2 ] || bad "accepted bad input '$u' (rc=$rc)"
 done
