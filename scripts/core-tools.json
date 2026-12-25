@@ -589,7 +589,7 @@
     {
       "name": "send_chat_message",
       "title": "Send Meeting Chat Message",
-      "description": "Post text or a link into the active Google Meet or Zoom meeting chat as this Harvest participant. The call completes only after the message appears in the room chat log; a rejected result includes the exact UI failure.",
+      "description": "Post text or a link into the active Google Meet or Zoom meeting chat as this Harvest participant. The call completes only after the message appears in the room chat log; a rejected result includes the exact UI failure. Keep text within 500 characters: a longer message is cut to fit, the rest is not posted, and the completed result says truncated: true. chat_delivery_not_observed means it may already be posted: do not resend it; chat_not_sent means it did not go out, so you can send it again.",
       "inputSchema": {
         "type": "object",
         "properties": {
