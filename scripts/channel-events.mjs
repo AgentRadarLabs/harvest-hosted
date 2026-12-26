@@ -4,17 +4,67 @@
 
 const FINAL_FIELDS = ['speaker', 'text', 'segment_id', 'seq', 'addressed', 'overlaps_bot_speech'];
 
+const MIN_WORDS = 3;
+// Words no Russian sentence with English terms has; an English sentence nearly always has one.
+const ENGLISH_GRAMMAR = new Set(('the a an is are was were be do does did has have had will would can could should what when where who why how which '
+  + 'it he she we they you i my your our his her their this that and or of to in on for with from about not').split(' '));
+const wordsOf = (text) => text.toLowerCase().match(/\p{L}+/gu) ?? [];
+
+/** Adds the words of every speaker and participant name in a parsed event or result to `names`. */
+export function noteNames(value, names) {
+  for (const [key, entry] of Object.entries(value ?? {})) {
+    if ((key === 'speaker' || key === 'name') && typeof entry === 'string') wordsOf(entry).forEach((word) => names.add(word));
+    else if (entry && typeof entry === 'object') noteNames(entry, names);
+  }
+}
+
+/**
+ * A hint at the language to answer a line in, told by its script: a model that has heard a Russian call keeps answering in
+ * Russian when an English line comes. Names say nothing about the language, so they do not count. A short or unclear line
+ * gets no hint: a wrong one is worse than none.
+ */
+function answerIn({ text, is_self: self, addressed }, names) {
+  if (typeof text !== 'string' || self || addressed === false) return {};
+  const words = wordsOf(text).filter((word) => !names.has(word));
+  if (words.length < MIN_WORDS) return {};
+  const cyrillic = words.filter((word) => /\p{Script=Cyrillic}/u.test(word)).length;
+  const latin = words.filter((word) => /\p{Script=Latin}/u.test(word)).length;
+  if (latin === words.length) return { answer_in: 'the language of this line (Latin script, not Russian)' };
+  // Russian grammar around English terms ("Что с deployment pipeline status?") is Russian.
+  if (cyrillic > latin || (cyrillic >= 2 && !words.some((word) => ENGLISH_GRAMMAR.has(word)))) return { answer_in: 'the language of this line (Cyrillic script)' };
+  return {};
+}
+
+/** Adds answer_in to the final lines of a replay_meeting_events or next_utterance result; anything else stays as it is. */
+export function withAnswerLanguage(result, names = new Set()) {
+  const mark = (line) => (line && line.is_final !== false ? { ...line, ...answerIn(line, names) } : line);
+  const markAll = (value) => {
+    noteNames(value, names);
+    return { ...value,
+      ...(Array.isArray(value.events) ? { events: value.events.map((entry) => (entry?.event === 'transcript_final' ? { ...entry, payload: mark(entry.payload) } : entry)) } : {}),
+      ...(Array.isArray(value.utterances) ? { utterances: value.utterances.map(mark) } : {}) };
+  };
+  const inText = (item) => {
+    if (item.type !== 'text') return item;
+    try { return { ...item, text: JSON.stringify(markAll(JSON.parse(item.text))) }; } catch { return item; }
+  };
+  return { ...result, ...(result.content ? { content: result.content.map(inText) } : {}),
+    ...(result.structuredContent ? { structuredContent: markAll(result.structuredContent) } : {}) };
+}
+
 /** Returns the params to forward to the client, or null when the event needs no reply and must not wake it. */
-export function compactChannelEvent(params) {
+export function compactChannelEvent(params, names = new Set()) {
   const meta = params.meta ?? {};
   if (meta.event === 'active_speaker') return null;
   // A Harvest speak that played to the end. Native (Live) receipts carry `source` and always pass.
   if (meta.event === 'speech_terminal' && meta.status === 'completed' && !meta.source) return null;
-  if (meta.event !== 'transcript_final') return params;
   let line;
   try { line = JSON.parse(params.content); } catch { return params; }
   if (!line || typeof line !== 'object') return params;
+  noteNames(line, names); // participant events name people who have not spoken yet
+  if (meta.event !== 'transcript_final') return params;
   const kept = Object.fromEntries(FINAL_FIELDS.filter((key) => line[key] !== undefined).map((key) => [key, line[key]]));
   const { segment_id: _segment, turn_settled: settled, ...rest } = meta;
-  return { content: JSON.stringify(kept), meta: settled === 'false' ? { ...rest, turn_settled: settled } : rest };
+  return { content: JSON.stringify({ ...kept, ...answerIn({ ...line, is_self: line.is_self || meta.is_self === 'true' }, names) }),
+    meta: settled === 'false' ? { ...rest, turn_settled: settled } : rest };
 }

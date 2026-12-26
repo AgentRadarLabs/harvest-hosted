@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { z } from 'zod';
+import { compactChannelEvent, withAnswerLanguage } from './channel-events.mjs';
 
 const streams = new Map();
 const received = [];
@@ -127,7 +128,7 @@ try {
   emit('session-1', { content: '{}', meta: { event: 'speech_terminal', session_id: 'primary', say_id: say.say_id,
     event_id: '11', status: 'completed' } }, false);
   const finalLine = { session_id: 'primary', turn_settled: true, type: 'transcript', final: true, seq: 7,
-    segment_id: 'seg-7', source_segment_id: 'seg-7', speaker: 'Anton', csrc: 12345, text: 'Сколько стоит?',
+    segment_id: 'seg-7', source_segment_id: 'seg-7', speaker: 'Anton', csrc: 12345, text: 'Сколько это стоит?',
     tsSttFinal: 1796933338369, tsWsSend: 1796933338371, tsSpeechEnd: 1796933336268, startMs: 1200, endMs: 2900,
     confidence: 0.93, is_self: false, addressed: true, delivery_lag_ms: 2, bridge_receive_to_notify_ms: 181 };
   const finalMeta = { event: 'transcript_final', session_id: 'primary', seq: '7', segment_id: 'seg-7',
@@ -135,9 +136,31 @@ try {
   emit('session-1', { content: JSON.stringify(finalLine), meta: finalMeta }, false);
   await until(() => received.length === 11);
   assert.deepEqual(received[10], {
-    content: JSON.stringify({ speaker: 'Anton', text: 'Сколько стоит?', segment_id: 'seg-7', seq: 7, addressed: true }),
+    content: JSON.stringify({ speaker: 'Anton', text: 'Сколько это стоит?', segment_id: 'seg-7', seq: 7, addressed: true,
+      answer_in: 'the language of this line (Cyrillic script)' }),
     meta: { event: 'transcript_final', session_id: 'primary', seq: '7', is_self: 'false', reminder: 'Stay interactive.' },
   }, 'quiet events dropped and the final trimmed');
+  // A reader's result hints at the language to answer in: only on people's final lines meant for the agent, and only when it is clear.
+  const line = (text, more = {}) => ({ event_id: 1, event: 'transcript_final', payload: { speaker: 'Света', text, ...more } });
+  const expected = [
+    [line('Nova, when is the launch?'), 'Latin'], [line('Что с deployment pipeline status?'), 'Cyrillic'],
+    [line('Нова, а сколько у нас заявок?'), 'Cyrillic'], [line('Nova, what did Света say?'), 'Latin'],
+    [line('Nova, what did Катя say about it?'), undefined], [line('Nova, what does «доброе утро» mean?'), undefined],
+    [line('Nova?'), undefined], [line('OK'), undefined], [line('Nova, okay, thanks.'), undefined], [line('14.'), undefined],
+    [line('Thanks a lot for this, Ben.', { addressed: false }), undefined], [line('I noted that down.', { is_self: true }), undefined],
+    [{ event_id: 2, event: 'chat_received', payload: { text: 'hello to all of you' } }, undefined]];
+  const read = { status: 'ok', next_event_id: 1, events: expected.map(([entry]) => entry) };
+  const marked = withAnswerLanguage({ ...toolResult(read), structuredContent: read }, new Set(['nova', 'нова']));
+  assert.deepEqual(JSON.parse(marked.content[0].text), marked.structuredContent);
+  assert.deepEqual(marked.structuredContent.events.map((entry) => entry.payload.answer_in?.match(/Latin|Cyrillic/)[0]), expected.map(([, hint]) => hint));
+  // A pushed join names somebody who has not spoken yet; the event itself passes unchanged.
+  const joined = { content: JSON.stringify({ type: 'participant_event', name: 'Катя Орлова' }), meta: { event: 'participant_joined' } };
+  const seen = new Set();
+  assert.equal(compactChannelEvent(joined, seen), joined);
+  assert.match(JSON.parse(compactChannelEvent({ content: JSON.stringify({ speaker: 'Ben', text: 'Nova, what did Катя say about it?' }),
+    meta: { event: 'transcript_final' } }, seen).content).answer_in, /Latin/);
+  assert.equal(withAnswerLanguage({ structuredContent: { utterances: [{ text: 'Nova, when is the', is_final: false }] } }).structuredContent.utterances[0].answer_in, undefined);
+  assert.deepEqual(withAnswerLanguage({ isError: true, content: [{ type: 'text', text: 'no session' }] }), { isError: true, content: [{ type: 'text', text: 'no session' }] });
   const finalBytes = { before: JSON.stringify({ content: JSON.stringify(finalLine), meta: finalMeta }).length,
     after: JSON.stringify(received[10]).length };
 
