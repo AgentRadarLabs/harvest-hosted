@@ -56,7 +56,7 @@ try {
   const record = { commit: git('rev-parse', 'HEAD'), bundle_sha256: sha256(bridge), skill_sha256: sha256(skill),
     tarball_sha256: sha256(readFileSync(tarball)) };
   // Other installed skill files: their hashes go to install.mjs too, so a later release can --upgrade them.
-  const installed = Object.fromEntries(pkg.files.filter((file) => file.startsWith('skills/harvest/fork/'))
+  const installed = Object.fromEntries(pkg.files.filter((file) => /^skills\/harvest\/(fork|claude-plugin)\//.test(file))
     .map((file) => [file.split('/').pop(), sha256(readFileSync(resolve(staged, file)))]));
   writeFileSync(resolve(out, 'harvest-hosted.json'), `${JSON.stringify({
     version, tarball: tarballUrl, sha256: record.tarball_sha256, minimum: releases.minimum }, null, 2)}\n`);

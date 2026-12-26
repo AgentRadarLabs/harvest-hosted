@@ -31084,6 +31084,8 @@ import { fileURLToPath } from "node:url";
 
 // scripts/channel-events.mjs
 var FINAL_FIELDS = ["speaker", "text", "segment_id", "seq", "addressed", "overlaps_bot_speech"];
+var OLDER_LINES = "older_lines";
+var OLDER_LINES_HINT = 'No tool returns them, so do not read again. If the answer is not in what you have: a fork says "Let me check." and sends main an ASK before it says it did not hear it; without a fork, say only that you did not hear it.';
 var MIN_WORDS = 3;
 var ENGLISH_GRAMMAR = new Set("the a an is are was were be do does did has have had will would can could should what when where who why how which it he she we they you i my your our his her their this that and or of to in on for with from about not".split(" "));
 var wordsOf = (text) => text.toLowerCase().match(new RegExp("\\p{L}+", "gu")) ?? [];
@@ -31106,7 +31108,8 @@ function answerIn({ text }, meetingNames2) {
 }
 function replyHints(line, meetingNames2, missedEarlier2) {
   if (line.is_self || line.addressed === false) return {};
-  return { ...answerIn(line, meetingNames2), ...missedEarlier2 ? { missed_earlier: true } : {} };
+  const missed = missedEarlier2 === OLDER_LINES ? { older_lines_unread: OLDER_LINES_HINT } : missedEarlier2 ? { missed_earlier: true } : {};
+  return { ...answerIn(line, meetingNames2), ...missed };
 }
 function withReplyHints(result, meetingNames2 = /* @__PURE__ */ new Set(), missedEarlier2 = false) {
   const mark = (line) => line && line.is_final !== false ? { ...line, ...replyHints(line, meetingNames2, missedEarlier2) } : line;
@@ -32433,7 +32436,8 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   if (name === "get_recent_context" && !result?.isError && args?.since_seq === void 0) {
     const limit = args?.limit ?? CONTEXT_LINES;
     const lines = resultData(result).utterances;
-    if (Array.isArray(lines) && (limit >= CONTEXT_LINES_MAX || lines.length < limit)) missedEarlier = false;
+    if (Array.isArray(lines) && lines.length < limit) missedEarlier = false;
+    else if (Array.isArray(lines) && limit >= CONTEXT_LINES_MAX && missedEarlier) missedEarlier = OLDER_LINES;
   }
   if (!READER_TOOLS.has(name)) return result;
   const read = resultData(result);

@@ -54,13 +54,8 @@ const KNOWN_INSTALLED_SHA256 = {
 // ended, so the meeting's waiting sounds stop when the agent chose not to answer. The bridge answers the call at once
 // and does nothing outside a meeting; a failed call is a non-blocking hook error and never holds up Claude.
 // Its PostCompact hook tells the bridge that the agent's copy of the call is now only a summary.
-// Before changing this text, add the SHA-256 of the released one to KNOWN_INSTALLED_SHA256, or no install can upgrade.
-const CLAUDE_HOOKS_PLUGIN = `${JSON.stringify({
-  name: 'harvest',
-  description: 'Tells Harvest when a Claude Code turn ends, so a meeting line the agent chose not to answer stops the waiting sounds.',
-  hooks: { Stop: [{ hooks: [{ type: 'mcp_tool', server: 'harvest-hosted', tool: 'turn_ended', timeout: 5 }] }],
-    PostCompact: [{ hooks: [{ type: 'mcp_tool', server: 'harvest-hosted', tool: 'context_compacted', timeout: 5 }] }] },
-}, null, 2)}\n`;
+// release-hosted.mjs records its hash with each release, so the next one can replace it.
+const CLAUDE_HOOKS_PLUGIN = resolve(repositoryRoot, 'skills', 'harvest', 'claude-plugin', 'plugin.json');
 const args = process.argv.slice(2);
 
 // `harvest-hosted claude ...` is a launcher, not an install: it starts Claude Code in this
@@ -111,7 +106,7 @@ installFiles(targetDirectory, [
   [registrationTargetPath, registrationSource],
   [mcpHeadersTargetPath, mcpHeadersSource],
   [bridgeTargetPath, bridgeSource],
-  ...(runtime === 'claude-code' ? [[resolve(targetDirectory, '.claude-plugin', 'plugin.json'), CLAUDE_HOOKS_PLUGIN]] : []),
+  ...(runtime === 'claude-code' ? [[resolve(targetDirectory, '.claude-plugin', 'plugin.json'), readFileSync(CLAUDE_HOOKS_PLUGIN, 'utf8')]] : []),
   ...(runtime === 'claude-code' ? FORK_KIT_FILES.map((name) => [resolve(targetDirectory, 'fork', name),
     readFileSync(resolve(repositoryRoot, 'skills', 'harvest', 'fork', name), 'utf8')]) : []),
 ], upgrade);

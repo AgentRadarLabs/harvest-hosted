@@ -59,6 +59,8 @@ const tools = [
 
 const WEB_SEARCH = { type: 'function', function: { name: 'web_search', description: 'Search the web.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } };
 
+const SEND_MESSAGE = { type: 'function', function: { name: 'SendMessage', description: 'Send a message to another agent, such as main.', parameters: { type: 'object', properties: { to: { type: 'string' }, message: { type: 'string' } }, required: ['to', 'message'] } } };
+
 const system = `You are Codex, a coding agent. You have no mail, calendar, web or file tools in this session, only the Harvest MCP tools.\n\n`
   + `# MCP server harvest-hosted\n${instructions}\n\n# Skill harvest (already read)\n${skill}`;
 
@@ -79,9 +81,9 @@ function openingMessages(c) {
   return [
     { role: 'user', content: `${c.memory ? `Notes from earlier sessions:\n${c.memory}\n\n` : ''}I am ${c.owner}, your owner. Join my meeting as Nova and take part in it: https://meet.google.com/abc-defg-hij${c.state ? `\n[${c.state}]` : ''}${c.web ? '\nIn this session you also have web_search.' : ''}` },
     call(1, 'get_join_status', {}), result(1, status),
-    call(2, 'get_recent_context', {}), result(2, { status: 'ok', cursor: missed + lines.length, utterances: lines }),
+    call(2, 'get_recent_context', c.older ? { limit: 50 } : {}), result(2, { status: 'ok', cursor: missed + lines.length, utterances: lines }),
     call(3, 'replay_meeting_events', { wait_secs: 50, wake: 'addressed', after_event_id: missed + lines.length }),
-    result(3, markLines({ structuredContent: { status: 'ok', events: heard, next_event_id: id, latest_event_id: id, ...(c.gap ? { cursor_expired: true, oldest_available_event_id: missed + 1 } : {}) } }, new Set(['nova', ...c.roster.flatMap((name) => name.toLowerCase().split(' '))]), Boolean(c.earlier)).structuredContent),
+    result(3, markLines({ structuredContent: { status: 'ok', events: heard, next_event_id: id, latest_event_id: id, ...(c.gap ? { cursor_expired: true, oldest_available_event_id: missed + 1 } : {}) } }, new Set(['nova', ...c.roster.flatMap((name) => name.toLowerCase().split(' '))]), c.older ? events.OLDER_LINES : Boolean(c.earlier)).structuredContent),
   ];
 }
 
@@ -141,7 +143,7 @@ async function chat(body, kind) {
 
 /** Plays one turn: until the agent goes back to listening, ends the turn or writes text only. */
 async function play(c) {
-  const session = c.web ? [...tools, WEB_SEARCH] : tools;
+  const session = [...tools, ...(c.web ? [WEB_SEARCH] : []), ...(c.fork ? [SEND_MESSAGE] : [])];
   const messages = [{ role: 'system', content: system }, ...openingMessages(c)];
   const spoken = [], used = [];
   let written = '';
@@ -200,8 +202,10 @@ async function check(c, { spoken, written, used }) {
     (c.lang === 'ru' ? cyrillic <= latin : cyrillic > 0 && cyrillic >= latin) && 'wrong_language',
     text.split(/\s+/).length > (c.max_words ?? MAX_WORDS) && 'too_long',
     // The skill wants a 1-3 word ack before a real lookup: the web, who is in the call, or a part of the call the agent missed.
-    (c.web || c.earlier) && used[0] !== 'speak' && 'no_ack_before_lookup',
+    (c.web || c.earlier || c.fork) && used[0] !== 'speak' && 'no_ack_before_lookup',
     spoken.length > (used.some((name) => LOOKUPS.has(name) || (c.earlier && name === 'get_recent_context')) && spoken[0].split(/\s+/).length <= 3 ? 2 : 1) && 'more_than_one_line',
+    c.fork && !used.includes('SendMessage') && 'did_not_ask_main',
+    c.older && used.includes('get_recent_context') && 'read_again',
     !verdict.correct && 'wrong_answer', !verdict.grounded && 'made_up', !verdict.to_the_point && 'off_the_point',
   ].filter(Boolean) };
 }

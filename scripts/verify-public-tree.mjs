@@ -155,7 +155,7 @@ const packedFiles = packResult[0]?.files?.map((file) => file.path).sort() || [];
 const expectedPackedFiles = [
   'LICENSE', 'README.md', 'SECURITY.md', 'package.json', 'scripts/install.mjs', 'scripts/launch-claude.mjs',
   'plugin.json', 'mcp.json', 'skills/harvest/SKILL.md',
-  'skills/harvest/fork/fork-brief.md',
+  'skills/harvest/fork/fork-brief.md', 'skills/harvest/claude-plugin/plugin.json',
   'scripts/channel-bridge.bundle.mjs', 'scripts/mcp-headers.mjs',
   'scripts/api-client.mjs',
   'scripts/register.mjs',

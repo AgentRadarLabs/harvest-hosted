@@ -14,7 +14,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { compactChannelEvent, noteNames, withReplyHints } from './channel-events.mjs';
+import { compactChannelEvent, noteNames, OLDER_LINES, withReplyHints } from './channel-events.mjs';
 import CORE from './core-tools.json' with { type: 'json' };
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
 import { fetchRelease, installRelease, installedRuntime, versionBelow } from './self-update.mjs';
@@ -46,7 +46,11 @@ const TURN_ENDED_TOOL = 'turn_ended';
 const REPLAYED_EVENTS = new Set(['transcript_final', 'transcript_partial', 'participant_joined', 'participant_left',
   'participant_command', 'chat_received', 'speech_started', 'speech_terminal', 'share_video_ended', 'share_slide_changed']);
 const READER_TOOLS = new Set(['replay_meeting_events', 'next_utterance']);
-// The Claude Code PostCompact hook calls this (see install.mjs): the agent's copy of the call is now only a summary.
+// The Claude Code PostCompact hook calls this (skills/harvest/claude-plugin): the agent's copy of the call is now only a
+// summary. A session and its forks share this process, and no MCP call says which of them made it. So when main is
+// compacted, the fork in the call gets a mark it does not need: it reads the recent lines once more, and on a long call
+// asks main before it denies something. That is slower, never wrong. The other way round, main must not read the recent
+// lines while a fork is in the call: that clears the fork's mark. The skill keeps main off the meeting tools.
 const COMPACTED_TOOL = 'context_compacted';
 // What get_recent_context returns without a limit, and at most.
 const CONTEXT_LINES = 12;
@@ -80,7 +84,8 @@ let lastPushed = null;
 // The words of the names in this meeting: they say nothing about a line's language (answer_in).
 const meetingNames = new Set();
 // Whether a part of this call may be missing from what the agent has. True until this process starts the meeting body (it
-// attached to a running call) and again after lost events or a compaction; false once the agent has read the recent lines.
+// attached to a running call) and again after lost events or a compaction. Reading the recent lines makes it false, or
+// OLDER_LINES when there may be more than get_recent_context can return.
 let missedEarlier = true;
 let readersInFlight = 0;
 let readerSeenAt = -Infinity;
@@ -167,7 +172,8 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   if (name === 'get_recent_context' && !result?.isError && args?.since_seq === undefined) {
     const limit = args?.limit ?? CONTEXT_LINES;
     const lines = resultData(result).utterances;
-    if (Array.isArray(lines) && (limit >= CONTEXT_LINES_MAX || lines.length < limit)) missedEarlier = false;
+    if (Array.isArray(lines) && lines.length < limit) missedEarlier = false;
+    else if (Array.isArray(lines) && limit >= CONTEXT_LINES_MAX && missedEarlier) missedEarlier = OLDER_LINES;
   }
   if (!READER_TOOLS.has(name)) return result;
   const read = resultData(result);
@@ -196,7 +202,9 @@ async function connectRemote() {
       meetingEnded();
     }
   });
-  // The gateway kept fewer events than a dropped stream missed (SseEventRing). A reader hears of it as cursor_expired.
+  // The gateway kept fewer events than a dropped stream missed. A reader hears of it as cursor_expired.
+  // This matches the text of the warning in src/mcp/SseEventRing.ts of the gateway repository (salesharvest-bot), its only
+  // sign: change both together, or the bridge stops noticing lost events without any error.
   client.setNotificationHandler(LoggingMessageNotificationSchema, ({ params }) => {
     if (/^Missed \d+ meeting events/.test(String(params.data))) missedEarlier = true;
   });
