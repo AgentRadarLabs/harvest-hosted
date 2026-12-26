@@ -25,6 +25,8 @@ const KNOWN_INSTALLED_SHA256 = {
   'meet-stop.sh': ['e43be03e9a8bee9a378e0ab289c3b357d9ffff375e3b1cb61bbb84dcb2098c3a'],
   'selftest.sh': ['478b7023f155cb42dca45b9528cbb9c39a24963725a9d8b6d9a9694d9750445e', 'fc4d87aee8dd24b28bb3eb6bc8cd3da63400e28769b5b48661b4eddccfce957b', '36f9ef378ad8712e803578eb8c2e0a7d96688fa65f5ddbd0885dfcccb4099cdc'],
   'fork-brief.md': ['d0ad11a308f2a73c73d6e0cd66bfa182bbf4a2d4122482cc93683aa9db22f846', '99eff3ca4ff3a4d55807579c81d9752391b140803beac65ca226d9d1ddde1750'],
+  // The Claude Code plugin file with only the Stop hook.
+  'plugin.json': ['546659a6e2314579adfcb0965ffd725270de21ce61d4fe55f6d7f154b6c145d1'],
   'fork-settings.json': ['e2401be4163117ec042699def666ea4f98b9a1003b03ce7855169bbdcf42f671'],
   'channel-bridge.mjs': [
     '7974ad5893df1bf55d94715d921e3b61834bf2dedbb644cf83d4123c159706d5',
@@ -51,10 +53,13 @@ const KNOWN_INSTALLED_SHA256 = {
 // HAR-605: makes the Claude Code skill folder a skills-directory plugin whose Stop hook tells the bridge that a turn
 // ended, so the meeting's waiting sounds stop when the agent chose not to answer. The bridge answers the call at once
 // and does nothing outside a meeting; a failed call is a non-blocking hook error and never holds up Claude.
-const CLAUDE_TURN_END_PLUGIN = `${JSON.stringify({
+// Its PostCompact hook tells the bridge that the agent's copy of the call is now only a summary.
+// Before changing this text, add the SHA-256 of the released one to KNOWN_INSTALLED_SHA256, or no install can upgrade.
+const CLAUDE_HOOKS_PLUGIN = `${JSON.stringify({
   name: 'harvest',
   description: 'Tells Harvest when a Claude Code turn ends, so a meeting line the agent chose not to answer stops the waiting sounds.',
-  hooks: { Stop: [{ hooks: [{ type: 'mcp_tool', server: 'harvest-hosted', tool: 'turn_ended', timeout: 5 }] }] },
+  hooks: { Stop: [{ hooks: [{ type: 'mcp_tool', server: 'harvest-hosted', tool: 'turn_ended', timeout: 5 }] }],
+    PostCompact: [{ hooks: [{ type: 'mcp_tool', server: 'harvest-hosted', tool: 'context_compacted', timeout: 5 }] }] },
 }, null, 2)}\n`;
 const args = process.argv.slice(2);
 
@@ -106,7 +111,7 @@ installFiles(targetDirectory, [
   [registrationTargetPath, registrationSource],
   [mcpHeadersTargetPath, mcpHeadersSource],
   [bridgeTargetPath, bridgeSource],
-  ...(runtime === 'claude-code' ? [[resolve(targetDirectory, '.claude-plugin', 'plugin.json'), CLAUDE_TURN_END_PLUGIN]] : []),
+  ...(runtime === 'claude-code' ? [[resolve(targetDirectory, '.claude-plugin', 'plugin.json'), CLAUDE_HOOKS_PLUGIN]] : []),
   ...(runtime === 'claude-code' ? FORK_KIT_FILES.map((name) => [resolve(targetDirectory, 'fork', name),
     readFileSync(resolve(repositoryRoot, 'skills', 'harvest', 'fork', name), 'utf8')]) : []),
 ], upgrade);

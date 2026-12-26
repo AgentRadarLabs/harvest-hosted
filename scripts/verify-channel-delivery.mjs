@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { z } from 'zod';
-import { compactChannelEvent, withAnswerLanguage } from './channel-events.mjs';
+import { compactChannelEvent, withReplyHints } from './channel-events.mjs';
 
 const streams = new Map();
 const received = [];
@@ -137,7 +137,7 @@ try {
   await until(() => received.length === 11);
   assert.deepEqual(received[10], {
     content: JSON.stringify({ speaker: 'Anton', text: 'Сколько это стоит?', segment_id: 'seg-7', seq: 7, addressed: true,
-      answer_in: 'the language of this line (Cyrillic script)' }),
+      answer_in: 'the language of this line (Cyrillic script)', missed_earlier: true }),
     meta: { event: 'transcript_final', session_id: 'primary', seq: '7', is_self: 'false', reminder: 'Stay interactive.' },
   }, 'quiet events dropped and the final trimmed');
   // A reader's result hints at the language to answer in: only on people's final lines meant for the agent, and only when it is clear.
@@ -146,11 +146,11 @@ try {
     [line('Nova, when is the launch?'), 'Latin'], [line('Что с deployment pipeline status?'), 'Cyrillic'],
     [line('Нова, а сколько у нас заявок?'), 'Cyrillic'], [line('Nova, what did Света say?'), 'Latin'],
     [line('Nova, what did Катя say about it?'), undefined], [line('Nova, what does «доброе утро» mean?'), undefined],
-    [line('Nova?'), undefined], [line('OK'), undefined], [line('Nova, okay, thanks.'), undefined], [line('14.'), undefined],
+    [line('Nova, wann startet das Projekt?'), undefined], [line('Nova?'), undefined], [line('OK'), undefined], [line('Nova, okay, thanks.'), undefined], [line('14.'), undefined],
     [line('Thanks a lot for this, Ben.', { addressed: false }), undefined], [line('I noted that down.', { is_self: true }), undefined],
     [{ event_id: 2, event: 'chat_received', payload: { text: 'hello to all of you' } }, undefined]];
   const read = { status: 'ok', next_event_id: 1, events: expected.map(([entry]) => entry) };
-  const marked = withAnswerLanguage({ ...toolResult(read), structuredContent: read }, new Set(['nova', 'нова']));
+  const marked = withReplyHints({ ...toolResult(read), structuredContent: read }, new Set(['nova', 'нова']));
   assert.deepEqual(JSON.parse(marked.content[0].text), marked.structuredContent);
   assert.deepEqual(marked.structuredContent.events.map((entry) => entry.payload.answer_in?.match(/Latin|Cyrillic/)[0]), expected.map(([, hint]) => hint));
   // A pushed join names somebody who has not spoken yet; the event itself passes unchanged.
@@ -159,8 +159,8 @@ try {
   assert.equal(compactChannelEvent(joined, seen), joined);
   assert.match(JSON.parse(compactChannelEvent({ content: JSON.stringify({ speaker: 'Ben', text: 'Nova, what did Катя say about it?' }),
     meta: { event: 'transcript_final' } }, seen).content).answer_in, /Latin/);
-  assert.equal(withAnswerLanguage({ structuredContent: { utterances: [{ text: 'Nova, when is the', is_final: false }] } }).structuredContent.utterances[0].answer_in, undefined);
-  assert.deepEqual(withAnswerLanguage({ isError: true, content: [{ type: 'text', text: 'no session' }] }), { isError: true, content: [{ type: 'text', text: 'no session' }] });
+  assert.equal(withReplyHints({ structuredContent: { utterances: [{ text: 'Nova, when is the', is_final: false }] } }).structuredContent.utterances[0].answer_in, undefined);
+  assert.deepEqual(withReplyHints({ isError: true, content: [{ type: 'text', text: 'no session' }] }), { isError: true, content: [{ type: 'text', text: 'no session' }] });
   const finalBytes = { before: JSON.stringify({ content: JSON.stringify(finalLine), meta: finalMeta }).length,
     after: JSON.stringify(received[10]).length };
 

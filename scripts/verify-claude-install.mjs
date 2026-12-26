@@ -58,15 +58,21 @@ try {
   const retired = execFileSync('git', ['show', 'd126885:skills/harvest/fork/meet-stop.sh'], { cwd: root });
   writeFileSync(join(fork, 'meet-stop.sh'), retired);
   writeFileSync(join(fork, 'meet-start.sh'), 'edited by the user\n');
+  const { PostCompact: _added, ...stopOnly } = JSON.parse(readFileSync(join(target, '.claude-plugin', 'plugin.json'), 'utf8')).hooks;
+  writeFileSync(join(target, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: 'harvest',
+    description: 'Tells Harvest when a Claude Code turn ends, so a meeting line the agent chose not to answer stops the waiting sounds.',
+    hooks: stopOnly }, null, 2)}\n`);
   install(env, ['--upgrade']);
   if (JSON.stringify(readdirSync(fork).sort()) !== JSON.stringify(['fork-brief.md', 'meet-start.sh'])) {
     throw new Error(`unexpected fork folder after an upgrade: ${readdirSync(fork)}`);
   }
-  // HAR-605: the skill folder is a skills-directory plugin whose Stop hook calls the bridge's turn_ended.
+  // HAR-605: the skill folder is a skills-directory plugin whose Stop hook calls the bridge's turn_ended,
+  // and whose PostCompact hook calls its context_compacted. An upgrade replaces the file of the releases before that hook.
   const plugin = JSON.parse(readFileSync(join(target, '.claude-plugin', 'plugin.json'), 'utf8'));
   if (JSON.stringify(plugin.hooks) !== JSON.stringify({ Stop: [{ hooks: [{
-    type: 'mcp_tool', server: 'harvest-hosted', tool: 'turn_ended', timeout: 5 }] }] })) {
-    throw new Error(`unexpected Stop hook: ${JSON.stringify(plugin.hooks)}`);
+    type: 'mcp_tool', server: 'harvest-hosted', tool: 'turn_ended', timeout: 5 }] }], PostCompact: [{ hooks: [{
+    type: 'mcp_tool', server: 'harvest-hosted', tool: 'context_compacted', timeout: 5 }] }] })) {
+    throw new Error(`unexpected hooks: ${JSON.stringify(plugin.hooks)}`);
   }
 
   const calls = readFileSync(capturePath, 'utf8').trim().split(/\r?\n/).map(JSON.parse);

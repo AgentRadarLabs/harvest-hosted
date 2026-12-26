@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, LoggingMessageNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -14,7 +14,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { compactChannelEvent, noteNames, withAnswerLanguage } from './channel-events.mjs';
+import { compactChannelEvent, noteNames, withReplyHints } from './channel-events.mjs';
 import CORE from './core-tools.json' with { type: 'json' };
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
 import { fetchRelease, installRelease, installedRuntime, versionBelow } from './self-update.mjs';
@@ -46,6 +46,12 @@ const TURN_ENDED_TOOL = 'turn_ended';
 const REPLAYED_EVENTS = new Set(['transcript_final', 'transcript_partial', 'participant_joined', 'participant_left',
   'participant_command', 'chat_received', 'speech_started', 'speech_terminal', 'share_video_ended', 'share_slide_changed']);
 const READER_TOOLS = new Set(['replay_meeting_events', 'next_utterance']);
+// The Claude Code PostCompact hook calls this (see install.mjs): the agent's copy of the call is now only a summary.
+const COMPACTED_TOOL = 'context_compacted';
+// What get_recent_context returns without a limit, and at most.
+const CONTEXT_LINES = 12;
+const CONTEXT_LINES_MAX = 50;
+const EMPTY_HOOK_OUTPUT = { content: [{ type: 'text', text: '{}' }] };
 const options = parseOptions(process.argv.slice(2));
 const token = await readToken(options.tokenEnv);
 const local = new Server(
@@ -72,7 +78,10 @@ let inMeeting = false;
 // The newest transcript line pushed to the client: { seq, session_id }. Cleared when the meeting ends.
 let lastPushed = null;
 // The words of the names in this meeting: they say nothing about a line's language (answer_in).
-const names = new Set();
+const meetingNames = new Set();
+// Whether a part of this call may be missing from what the agent has. True until this process starts the meeting body (it
+// attached to a running call) and again after lost events or a compaction; false once the agent has read the recent lines.
+let missedEarlier = true;
 let readersInFlight = 0;
 let readerSeenAt = -Infinity;
 // Counts ended meetings: a reader call that outlives its meeting says nothing about the next one.
@@ -101,7 +110,7 @@ if (startedByLauncher(process.env.HARVEST_CHANNEL_SESSION)) {
 }
 
 // Answered locally: listing tools never touches the network or starts the remote session.
-local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...CORE.tools, moreTool(), turnEndedTool()] }));
+local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...CORE.tools, moreTool(), turnEndedTool(), compactedTool()] }));
 
 local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   let { name, arguments: args } = request.params;
@@ -111,6 +120,10 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     ({ tool: name, arguments: args } = args);
   }
   if (name === TURN_ENDED_TOOL) return turnEnded(args);
+  if (name === COMPACTED_TOOL) {
+    missedEarlier = true;
+    return EMPTY_HOOK_OUTPUT;
+  }
   // The first real call reads the published release, and connects unless the launcher's session already did.
   if (!releaseRead) {
     ensureRemote().catch(() => undefined);
@@ -146,10 +159,20 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     }
   }
   if (name === 'join_meeting' && !result?.isError) {
+    // already_exists: the body was in the call before this join, unless this process brought it there.
+    if (resultData(result).status !== 'already_exists') missedEarlier = false;
     inMeeting = true;
-    noteNames({ agent: args?.identity, aliases: (args?.identity?.addressAliases ?? []).map((alias) => ({ name: alias })) }, names);
+    noteNames({ agent: args?.identity, aliases: (args?.identity?.addressAliases ?? []).map((alias) => ({ name: alias })) }, meetingNames);
   }
-  return READER_TOOLS.has(name) ? withAnswerLanguage(result, names) : result;
+  if (name === 'get_recent_context' && !result?.isError && args?.since_seq === undefined) {
+    const limit = args?.limit ?? CONTEXT_LINES;
+    const lines = resultData(result).utterances;
+    if (Array.isArray(lines) && (limit >= CONTEXT_LINES_MAX || lines.length < limit)) missedEarlier = false;
+  }
+  if (!READER_TOOLS.has(name)) return result;
+  const read = resultData(result);
+  if (read.cursor_expired || read.status === 'cursor_expired') missedEarlier = true;
+  return withReplyHints(result, meetingNames, missedEarlier);
 });
 
 async function connectRemote() {
@@ -166,12 +189,16 @@ async function connectRemote() {
     if (meta?.event === 'transcript_final' && Number.isInteger(Number(meta.seq))) {
       lastPushed = { seq: Number(meta.seq), session_id: meta.session_id };
     }
-    const params = readerListens() && isReplayed(notification.params) ? null : compactChannelEvent(notification.params, names);
+    const params = readerListens() && isReplayed(notification.params) ? null : compactChannelEvent(notification.params, meetingNames, missedEarlier);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === 'meeting_disconnected') {
       await closeParticipantPage();
       meetingEnded();
     }
+  });
+  // The gateway kept fewer events than a dropped stream missed (SseEventRing). A reader hears of it as cursor_expired.
+  client.setNotificationHandler(LoggingMessageNotificationSchema, ({ params }) => {
+    if (/^Missed \d+ meeting events/.test(String(params.data))) missedEarlier = true;
   });
   client.onerror = (error) => {
     process.stderr.write(`harvest-hosted bridge: remote transport error: ${error.message}\n`);
@@ -213,6 +240,7 @@ async function openEventStream(url, init, connection) {
 function sessionGone(connection) {
   if (connection.gone) return;
   connection.gone = true;
+  missedEarlier = true; // what is said until the next session opens is not pushed
   if (Date.now() - connection.since >= STABLE_SESSION_MS) reconnects = 0;
   if (remote === connection) void reconnectRemote();
 }
@@ -269,6 +297,7 @@ async function remoteRequest(operation) {
     const message = String(error?.message ?? '');
     if (error?.code !== 404 || !/session not found/i.test(message)) throw error;
     if (closing) throw error;
+    missedEarlier = true; // as in sessionGone, whichever notices first
     // Concurrent calls that hit the same expired session share one reconnect.
     if (remoteReady === ready) remoteReady = undefined;
     const next = await ensureRemote();
@@ -279,7 +308,7 @@ async function remoteRequest(operation) {
 
 /** harvest_more without arguments: the named tool's description and input schema. */
 async function describeTool(name) {
-  const bridgeTools = [turnEndedTool(), ...['open_participant_page', 'close_participant_page'].map(participantPageTool)];
+  const bridgeTools = [turnEndedTool(), compactedTool(), ...['open_participant_page', 'close_participant_page'].map(participantPageTool)];
   let tool = [...CORE.tools, ...bridgeTools].find((entry) => entry.name === name);
   if (!tool) {
     const { tools } = await remoteRequest((client) => client.listTools(undefined, { timeout: REMOTE_TIMEOUT_MS }));
@@ -409,7 +438,8 @@ function isReplayed({ content, meta }) {
 
 function meetingEnded() {
   inMeeting = false;
-  names.clear();
+  missedEarlier = true;
+  meetingNames.clear();
   lastPushed = null;
   meetingNumber += 1;
   readersInFlight = 0;
@@ -460,7 +490,7 @@ function turnEnded(args) {
     remoteRequest((client) => client.callTool(call, undefined, { timeout: REMOTE_TIMEOUT_MS }))
       .catch((error) => log(`turn_ended failed: ${error.message}`));
   }
-  return { content: [{ type: 'text', text: '{}' }] };
+  return EMPTY_HOOK_OUTPUT;
 }
 
 function turnEndedTool() {
@@ -478,6 +508,20 @@ function turnEndedTool() {
     },
     annotations: { title: 'End Harvest Turn', idempotentHint: true, openWorldHint: false },
   };
+}
+
+function compactedTool() {
+  return {
+    name: COMPACTED_TOOL,
+    description: 'Claude Code calls this by itself after it compacted the conversation. Never call it.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { title: 'Harvest Context Compacted', idempotentHint: true, openWorldHint: false },
+  };
+}
+
+function resultData(result) {
+  if (result?.structuredContent) return result.structuredContent;
+  try { return JSON.parse(result.content.find((item) => item.type === 'text').text) ?? {}; } catch { return {}; }
 }
 
 function unsafeClient(latest) {

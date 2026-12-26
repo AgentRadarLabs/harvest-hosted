@@ -10,11 +10,11 @@ const ENGLISH_GRAMMAR = new Set(('the a an is are was were be do does did has ha
   + 'it he she we they you i my your our his her their this that and or of to in on for with from about not').split(' '));
 const wordsOf = (text) => text.toLowerCase().match(/\p{L}+/gu) ?? [];
 
-/** Adds the words of every speaker and participant name in a parsed event or result to `names`. */
-export function noteNames(value, names) {
+/** Adds the words of every speaker and participant name in a parsed event or result to `meetingNames`. */
+export function noteNames(value, meetingNames) {
   for (const [key, entry] of Object.entries(value ?? {})) {
-    if ((key === 'speaker' || key === 'name') && typeof entry === 'string') wordsOf(entry).forEach((word) => names.add(word));
-    else if (entry && typeof entry === 'object') noteNames(entry, names);
+    if ((key === 'speaker' || key === 'name') && typeof entry === 'string') wordsOf(entry).forEach((word) => meetingNames.add(word));
+    else if (entry && typeof entry === 'object') noteNames(entry, meetingNames);
   }
 }
 
@@ -23,23 +23,33 @@ export function noteNames(value, names) {
  * Russian when an English line comes. Names say nothing about the language, so they do not count. A short or unclear line
  * gets no hint: a wrong one is worse than none.
  */
-function answerIn({ text, is_self: self, addressed }, names) {
-  if (typeof text !== 'string' || self || addressed === false) return {};
-  const words = wordsOf(text).filter((word) => !names.has(word));
+function answerIn({ text }, meetingNames) {
+  if (typeof text !== 'string') return {};
+  const words = wordsOf(text).filter((word) => !meetingNames.has(word));
   if (words.length < MIN_WORDS) return {};
   const cyrillic = words.filter((word) => /\p{Script=Cyrillic}/u.test(word)).length;
   const latin = words.filter((word) => /\p{Script=Latin}/u.test(word)).length;
-  if (latin === words.length) return { answer_in: 'the language of this line (Latin script, not Russian)' };
+  const english = words.some((word) => ENGLISH_GRAMMAR.has(word));
+  if (latin === words.length && english) return { answer_in: 'the language of this line (Latin script, not Russian)' };
   // Russian grammar around English terms ("Что с deployment pipeline status?") is Russian.
-  if (cyrillic > latin || (cyrillic >= 2 && !words.some((word) => ENGLISH_GRAMMAR.has(word)))) return { answer_in: 'the language of this line (Cyrillic script)' };
+  if (cyrillic > latin || (cyrillic >= 2 && !english)) return { answer_in: 'the language of this line (Cyrillic script)' };
   return {};
 }
 
-/** Adds answer_in to the final lines of a replay_meeting_events or next_utterance result; anything else stays as it is. */
-export function withAnswerLanguage(result, names = new Set()) {
-  const mark = (line) => (line && line.is_final !== false ? { ...line, ...answerIn(line, names) } : line);
+/**
+ * What the bridge adds to a line the agent is to answer: answer_in, and missed_earlier while a part of the call is not in
+ * what the agent has. The agent cannot tell that by itself, and would deny what somebody said in that part.
+ */
+function replyHints(line, meetingNames, missedEarlier) {
+  if (line.is_self || line.addressed === false) return {};
+  return { ...answerIn(line, meetingNames), ...(missedEarlier ? { missed_earlier: true } : {}) };
+}
+
+/** Adds the reply hints to the final lines of a replay_meeting_events or next_utterance result; anything else stays as it is. */
+export function withReplyHints(result, meetingNames = new Set(), missedEarlier = false) {
+  const mark = (line) => (line && line.is_final !== false ? { ...line, ...replyHints(line, meetingNames, missedEarlier) } : line);
   const markAll = (value) => {
-    noteNames(value, names);
+    noteNames(value, meetingNames);
     return { ...value,
       ...(Array.isArray(value.events) ? { events: value.events.map((entry) => (entry?.event === 'transcript_final' ? { ...entry, payload: mark(entry.payload) } : entry)) } : {}),
       ...(Array.isArray(value.utterances) ? { utterances: value.utterances.map(mark) } : {}) };
@@ -53,7 +63,7 @@ export function withAnswerLanguage(result, names = new Set()) {
 }
 
 /** Returns the params to forward to the client, or null when the event needs no reply and must not wake it. */
-export function compactChannelEvent(params, names = new Set()) {
+export function compactChannelEvent(params, meetingNames = new Set(), missedEarlier = false) {
   const meta = params.meta ?? {};
   if (meta.event === 'active_speaker') return null;
   // A Harvest speak that played to the end. Native (Live) receipts carry `source` and always pass.
@@ -61,10 +71,10 @@ export function compactChannelEvent(params, names = new Set()) {
   let line;
   try { line = JSON.parse(params.content); } catch { return params; }
   if (!line || typeof line !== 'object') return params;
-  noteNames(line, names); // participant events name people who have not spoken yet
+  noteNames(line, meetingNames); // participant events name people who have not spoken yet
   if (meta.event !== 'transcript_final') return params;
   const kept = Object.fromEntries(FINAL_FIELDS.filter((key) => line[key] !== undefined).map((key) => [key, line[key]]));
   const { segment_id: _segment, turn_settled: settled, ...rest } = meta;
-  return { content: JSON.stringify({ ...kept, ...answerIn({ ...line, is_self: line.is_self || meta.is_self === 'true' }, names) }),
+  return { content: JSON.stringify({ ...kept, ...replyHints({ ...line, is_self: line.is_self || meta.is_self === 'true' }, meetingNames, missedEarlier) }),
     meta: settled === 'false' ? { ...rest, turn_settled: settled } : rest };
 }
