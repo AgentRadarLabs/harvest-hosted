@@ -35,9 +35,10 @@ Learned from real calls. These rules win over anything longer below.
   than a few seconds, your first action is one `speak` of 1-3 words ("Let me
   check." / «Сейчас посмотрю.»), then the work, then the answer. A question you
   can answer at once gets the answer, no ack: also one about this call ("what
-  did Ines say?"), since you have all of it. Only a line with `missed_earlier:
-  true` (or a call you now know just from a summary, after your context was
-  compacted) means that a part is missing. Then never say "I haven't heard
+  did Ines say?"), since you have all of it. Only two marks on a line mean
+  that a part is missing: `missed_earlier` and `older_lines_unread` (the next
+  rule). On `missed_earlier: true` (or when you know the call just from a
+  summary, after your context was compacted) never say "I haven't heard
   that" at once: first ack, call `get_recent_context` once with `limit: 50`,
   and answer from it. Still not there: a fork asks main (`ASK`); otherwise say
   only that you did not hear it ("I haven't heard Ben mention pricing."), not

@@ -29,4 +29,13 @@ try {
 const installer = readFileSync(resolve(root, 'scripts', 'install.mjs'), 'utf8');
 assert.ok(installer.includes(`'${record.skill_sha256}'`) && installer.includes(`'${record.bundle_sha256}'`),
   `install.mjs must know the files ${version} installed, or --upgrade from it fails`);
-console.log(`PASS release ${version} reproduces byte for byte from ${record.commit.slice(0, 7)}; installer upgrades it`);
+// The other installed skill files, as release-hosted.mjs records them. Releases before claude-plugin/ was tracked have
+// no plugin file here; verify-claude-install.mjs upgrades from theirs.
+const released = (path) => execFileSync('git', ['show', `${record.commit}:${path}`], { cwd: root });
+const others = JSON.parse(released('package.json')).files.filter((file) => /^skills\/harvest\/(fork|claude-plugin)\//.test(file));
+for (const file of others) {
+  const known = installer.match(new RegExp(`'${file.split('/').pop().replaceAll('.', '\\.')}': \\[([^\\]]*)\\]`))?.[1] ?? '';
+  assert.ok(known.includes(`'${createHash('sha256').update(released(file)).digest('hex')}'`),
+    `install.mjs must know the ${file} that ${version} installed, or --upgrade from it fails`);
+}
+console.log(`PASS release ${version} reproduces byte for byte from ${record.commit.slice(0, 7)}; installer upgrades it (${2 + others.length} files)`);
