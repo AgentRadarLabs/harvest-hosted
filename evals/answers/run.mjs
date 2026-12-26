@@ -44,8 +44,9 @@ for (const name of [model, judgeModel]) if (isClaude(name) && !CLAUDE_PRICE[name
 const spent = { host: 0, judge: 0, hostCalls: 0, judgeCalls: 0 };
 
 const skill = readFileSync(join(root, 'skills/harvest/SKILL.md'), 'utf8');
-// A checkout from before answer_in has no marking.
-const { withAnswerLanguage = (result) => result } = await import(pathToFileURL(join(root, 'scripts/channel-events.mjs')));
+// Older checkouts mark only the language, or nothing.
+const events = await import(pathToFileURL(join(root, 'scripts/channel-events.mjs')));
+const markLines = events.withReplyHints ?? events.withAnswerLanguage ?? ((result) => result);
 const bridge = readFileSync(join(root, 'scripts/channel-bridge.mjs'), 'utf8');
 const instructions = bridge.match(/^ {4}instructions: '(.*)',$/m)[1].replaceAll("\\'", "'");
 const core = JSON.parse(readFileSync(join(root, 'scripts/core-tools.json'), 'utf8')).tools;
@@ -63,11 +64,12 @@ const system = `You are Codex, a coding agent. You have no mail, calendar, web o
 
 /** The state of a live call up to the new events, as the tools of the bridge return it. */
 function openingMessages(c) {
-  // `earlier`: said in the call before what the agent has; only a second, larger get_recent_context shows it.
+  // `earlier`: said in the call before what the agent has; only a second, larger get_recent_context shows it. The bridge
+  // knows of it (verify-bridge-reply-hints.mjs) and marks the lines; `state` or `gap` also tell the agent directly.
   const missed = c.earlier?.length ?? 0;
   const lines = (c.history ?? []).map(([speaker, text], i) => ({ seq: missed + i + 1, speaker, text, ...(speaker === 'Nova' ? { is_self: true } : {}) }));
   let id = missed + lines.length;
-  const events = [
+  const heard = [
     ...(c.joined ?? []).map((name) => ({ event_id: ++id, event: 'participant_joined', payload: { name, is_self: false, greeting_prompt: true, introduced: c.introduced } })),
     ...c.lines.map(([speaker, text, addressed = true]) => ({ event_id: ++id, event: 'transcript_final', payload: { seq: id, speaker, text, is_self: false, addressed } })),
   ];
@@ -79,7 +81,7 @@ function openingMessages(c) {
     call(1, 'get_join_status', {}), result(1, status),
     call(2, 'get_recent_context', {}), result(2, { status: 'ok', cursor: missed + lines.length, utterances: lines }),
     call(3, 'replay_meeting_events', { wait_secs: 50, wake: 'addressed', after_event_id: missed + lines.length }),
-    result(3, withAnswerLanguage({ structuredContent: { status: 'ok', events, next_event_id: id, latest_event_id: id, ...(c.gap ? { cursor_expired: true, oldest_available_event_id: missed + 1 } : {}) } }, new Set(['nova', ...c.roster.flatMap((name) => name.toLowerCase().split(' '))])).structuredContent),
+    result(3, markLines({ structuredContent: { status: 'ok', events: heard, next_event_id: id, latest_event_id: id, ...(c.gap ? { cursor_expired: true, oldest_available_event_id: missed + 1 } : {}) } }, new Set(['nova', ...c.roster.flatMap((name) => name.toLowerCase().split(' '))]), Boolean(c.earlier)).structuredContent),
   ];
 }
 

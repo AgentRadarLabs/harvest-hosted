@@ -35,14 +35,14 @@ Learned from real calls. These rules win over anything longer below.
   than a few seconds, your first action is one `speak` of 1-3 words ("Let me
   check." / «Сейчас посмотрю.»), then the work, then the answer. A question you
   can answer at once gets the answer, no ack: also one about this call ("what
-  did Ines say?"), if you have heard the call from its start. Never say "I
-  haven't heard that" while part of the call is missing from what you have: you
-  joined late, your context was compacted, or events were lost
-  (`cursor_expired`). First ack, call `get_recent_context` once with `limit:
-  50`, and answer from it. Still not there: a fork asks main (`ASK`); otherwise
-  say only that you did not hear it ("I haven't heard Ben mention pricing."),
-  not that it was never said. If you will hand it off, put `job` on this ack
-  (see "Stay responsive"). No stalling fillers ("Hmm, let me think", «Хм, надо
+  did Ines say?"), since you have all of it. Only a line with `missed_earlier:
+  true` (or a call you now know just from a summary, after your context was
+  compacted) means that a part is missing. Then never say "I haven't heard
+  that" at once: first ack, call `get_recent_context` once with `limit: 50`,
+  and answer from it. Still not there: a fork asks main (`ASK`); otherwise say
+  only that you did not hear it ("I haven't heard Ben mention pricing."), not
+  that it was never said. If you will hand it off, put `job` on this ack (see
+  "Stay responsive"). No stalling fillers ("Hmm, let me think", «Хм, надо
   подумать», «Ага», "Give me a bit"), and no second "Yes?" / «Да?» after
   Harvest already said it. Not for a `brain_job`: Live speaks; use
   `complete_brain_job`.
@@ -575,8 +575,8 @@ Rules that matter more than anything else in this file:
 - Never let more than a few seconds pass between calls; a gap is deafness.
 - On `next_utterance` `cursor_expired`, call `get_recent_context` and resume
   from the cursor it returns.
-- Call `get_recent_context` once at the start to see what was said before the
-  agent joined.
+- Call `get_recent_context` once with `limit: 50` at the start to see what was
+  said before the agent joined.
 
 ## Answering fast
 

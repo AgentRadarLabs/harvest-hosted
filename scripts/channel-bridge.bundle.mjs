@@ -84,10 +84,10 @@ var require_code = __commonJS({
       }
       get names() {
         var _a3;
-        return (_a3 = this._names) !== null && _a3 !== void 0 ? _a3 : this._names = this._items.reduce((names2, c) => {
+        return (_a3 = this._names) !== null && _a3 !== void 0 ? _a3 : this._names = this._items.reduce((names, c) => {
           if (c instanceof Name)
-            names2[c.str] = (names2[c.str] || 0) + 1;
-          return names2;
+            names[c.str] = (names[c.str] || 0) + 1;
+          return names;
         }, {});
       }
     };
@@ -413,11 +413,11 @@ var require_codegen = __commonJS({
         const rhs = this.rhs === void 0 ? "" : ` = ${this.rhs}`;
         return `${varKind} ${this.name}${rhs};` + _n;
       }
-      optimizeNames(names2, constants) {
-        if (!names2[this.name.str])
+      optimizeNames(names, constants) {
+        if (!names[this.name.str])
           return;
         if (this.rhs)
-          this.rhs = optimizeExpr(this.rhs, names2, constants);
+          this.rhs = optimizeExpr(this.rhs, names, constants);
         return this;
       }
       get names() {
@@ -434,15 +434,15 @@ var require_codegen = __commonJS({
       render({ _n }) {
         return `${this.lhs} = ${this.rhs};` + _n;
       }
-      optimizeNames(names2, constants) {
-        if (this.lhs instanceof code_1.Name && !names2[this.lhs.str] && !this.sideEffects)
+      optimizeNames(names, constants) {
+        if (this.lhs instanceof code_1.Name && !names[this.lhs.str] && !this.sideEffects)
           return;
-        this.rhs = optimizeExpr(this.rhs, names2, constants);
+        this.rhs = optimizeExpr(this.rhs, names, constants);
         return this;
       }
       get names() {
-        const names2 = this.lhs instanceof code_1.Name ? {} : { ...this.lhs.names };
-        return addExprNames(names2, this.rhs);
+        const names = this.lhs instanceof code_1.Name ? {} : { ...this.lhs.names };
+        return addExprNames(names, this.rhs);
       }
     };
     var AssignOp = class extends Assign {
@@ -498,8 +498,8 @@ var require_codegen = __commonJS({
       optimizeNodes() {
         return `${this.code}` ? this : void 0;
       }
-      optimizeNames(names2, constants) {
-        this.code = optimizeExpr(this.code, names2, constants);
+      optimizeNames(names, constants) {
+        this.code = optimizeExpr(this.code, names, constants);
         return this;
       }
       get names() {
@@ -528,20 +528,20 @@ var require_codegen = __commonJS({
         }
         return nodes.length > 0 ? this : void 0;
       }
-      optimizeNames(names2, constants) {
+      optimizeNames(names, constants) {
         const { nodes } = this;
         let i = nodes.length;
         while (i--) {
           const n = nodes[i];
-          if (n.optimizeNames(names2, constants))
+          if (n.optimizeNames(names, constants))
             continue;
-          subtractNames(names2, n.names);
+          subtractNames(names, n.names);
           nodes.splice(i, 1);
         }
         return nodes.length > 0 ? this : void 0;
       }
       get names() {
-        return this.nodes.reduce((names2, n) => addNames(names2, n.names), {});
+        return this.nodes.reduce((names, n) => addNames(names, n.names), {});
       }
     };
     var BlockNode = class extends ParentNode {
@@ -586,20 +586,20 @@ var require_codegen = __commonJS({
           return void 0;
         return this;
       }
-      optimizeNames(names2, constants) {
+      optimizeNames(names, constants) {
         var _a3;
-        this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names2, constants);
-        if (!(super.optimizeNames(names2, constants) || this.else))
+        this.else = (_a3 = this.else) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants);
+        if (!(super.optimizeNames(names, constants) || this.else))
           return;
-        this.condition = optimizeExpr(this.condition, names2, constants);
+        this.condition = optimizeExpr(this.condition, names, constants);
         return this;
       }
       get names() {
-        const names2 = super.names;
-        addExprNames(names2, this.condition);
+        const names = super.names;
+        addExprNames(names, this.condition);
         if (this.else)
-          addNames(names2, this.else.names);
-        return names2;
+          addNames(names, this.else.names);
+        return names;
       }
     };
     If.kind = "if";
@@ -614,10 +614,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.iteration})` + super.render(opts);
       }
-      optimizeNames(names2, constants) {
-        if (!super.optimizeNames(names2, constants))
+      optimizeNames(names, constants) {
+        if (!super.optimizeNames(names, constants))
           return;
-        this.iteration = optimizeExpr(this.iteration, names2, constants);
+        this.iteration = optimizeExpr(this.iteration, names, constants);
         return this;
       }
       get names() {
@@ -638,8 +638,8 @@ var require_codegen = __commonJS({
         return `for(${varKind} ${name}=${from}; ${name}<${to}; ${name}++)` + super.render(opts);
       }
       get names() {
-        const names2 = addExprNames(super.names, this.from);
-        return addExprNames(names2, this.to);
+        const names = addExprNames(super.names, this.from);
+        return addExprNames(names, this.to);
       }
     };
     var ForIter = class extends For {
@@ -653,10 +653,10 @@ var require_codegen = __commonJS({
       render(opts) {
         return `for(${this.varKind} ${this.name} ${this.loop} ${this.iterable})` + super.render(opts);
       }
-      optimizeNames(names2, constants) {
-        if (!super.optimizeNames(names2, constants))
+      optimizeNames(names, constants) {
+        if (!super.optimizeNames(names, constants))
           return;
-        this.iterable = optimizeExpr(this.iterable, names2, constants);
+        this.iterable = optimizeExpr(this.iterable, names, constants);
         return this;
       }
       get names() {
@@ -698,20 +698,20 @@ var require_codegen = __commonJS({
         (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNodes();
         return this;
       }
-      optimizeNames(names2, constants) {
+      optimizeNames(names, constants) {
         var _a3, _b;
-        super.optimizeNames(names2, constants);
-        (_a3 = this.catch) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names2, constants);
-        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names2, constants);
+        super.optimizeNames(names, constants);
+        (_a3 = this.catch) === null || _a3 === void 0 ? void 0 : _a3.optimizeNames(names, constants);
+        (_b = this.finally) === null || _b === void 0 ? void 0 : _b.optimizeNames(names, constants);
         return this;
       }
       get names() {
-        const names2 = super.names;
+        const names = super.names;
         if (this.catch)
-          addNames(names2, this.catch.names);
+          addNames(names, this.catch.names);
         if (this.finally)
-          addNames(names2, this.finally.names);
-        return names2;
+          addNames(names, this.finally.names);
+        return names;
       }
     };
     var Catch = class extends BlockNode {
@@ -995,15 +995,15 @@ var require_codegen = __commonJS({
       }
     };
     exports.CodeGen = CodeGen;
-    function addNames(names2, from) {
+    function addNames(names, from) {
       for (const n in from)
-        names2[n] = (names2[n] || 0) + (from[n] || 0);
-      return names2;
+        names[n] = (names[n] || 0) + (from[n] || 0);
+      return names;
     }
-    function addExprNames(names2, from) {
-      return from instanceof code_1._CodeOrName ? addNames(names2, from.names) : names2;
+    function addExprNames(names, from) {
+      return from instanceof code_1._CodeOrName ? addNames(names, from.names) : names;
     }
-    function optimizeExpr(expr, names2, constants) {
+    function optimizeExpr(expr, names, constants) {
       if (expr instanceof code_1.Name)
         return replaceName(expr);
       if (!canOptimize(expr))
@@ -1019,18 +1019,18 @@ var require_codegen = __commonJS({
       }, []));
       function replaceName(n) {
         const c = constants[n.str];
-        if (c === void 0 || names2[n.str] !== 1)
+        if (c === void 0 || names[n.str] !== 1)
           return n;
-        delete names2[n.str];
+        delete names[n.str];
         return c;
       }
       function canOptimize(e) {
-        return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names2[c.str] === 1 && constants[c.str] !== void 0);
+        return e instanceof code_1._Code && e._items.some((c) => c instanceof code_1.Name && names[c.str] === 1 && constants[c.str] !== void 0);
       }
     }
-    function subtractNames(names2, from) {
+    function subtractNames(names, from) {
       for (const n in from)
-        names2[n] = (names2[n] || 0) - (from[n] || 0);
+        names[n] = (names[n] || 0) - (from[n] || 0);
     }
     function not(x) {
       return typeof x == "boolean" || typeof x == "number" || x === null ? !x : (0, code_1._)`!${par(x)}`;
@@ -1228,7 +1228,7 @@ var require_names = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
-    var names2 = {
+    var names = {
       // validation function arguments
       data: new codegen_1.Name("data"),
       // data passed to validation function
@@ -1257,7 +1257,7 @@ var require_names = __commonJS({
       jsonLen: new codegen_1.Name("jsonLen"),
       jsonPart: new codegen_1.Name("jsonPart")
     };
-    exports.default = names2;
+    exports.default = names;
   }
 });
 
@@ -31087,26 +31087,31 @@ var FINAL_FIELDS = ["speaker", "text", "segment_id", "seq", "addressed", "overla
 var MIN_WORDS = 3;
 var ENGLISH_GRAMMAR = new Set("the a an is are was were be do does did has have had will would can could should what when where who why how which it he she we they you i my your our his her their this that and or of to in on for with from about not".split(" "));
 var wordsOf = (text) => text.toLowerCase().match(new RegExp("\\p{L}+", "gu")) ?? [];
-function noteNames(value, names2) {
+function noteNames(value, meetingNames2) {
   for (const [key, entry] of Object.entries(value ?? {})) {
-    if ((key === "speaker" || key === "name") && typeof entry === "string") wordsOf(entry).forEach((word) => names2.add(word));
-    else if (entry && typeof entry === "object") noteNames(entry, names2);
+    if ((key === "speaker" || key === "name") && typeof entry === "string") wordsOf(entry).forEach((word) => meetingNames2.add(word));
+    else if (entry && typeof entry === "object") noteNames(entry, meetingNames2);
   }
 }
-function answerIn({ text, is_self: self, addressed }, names2) {
-  if (typeof text !== "string" || self || addressed === false) return {};
-  const words = wordsOf(text).filter((word) => !names2.has(word));
+function answerIn({ text }, meetingNames2) {
+  if (typeof text !== "string") return {};
+  const words = wordsOf(text).filter((word) => !meetingNames2.has(word));
   if (words.length < MIN_WORDS) return {};
   const cyrillic = words.filter((word) => new RegExp("\\p{Script=Cyrillic}", "u").test(word)).length;
   const latin = words.filter((word) => new RegExp("\\p{Script=Latin}", "u").test(word)).length;
-  if (latin === words.length) return { answer_in: "the language of this line (Latin script, not Russian)" };
-  if (cyrillic > latin || cyrillic >= 2 && !words.some((word) => ENGLISH_GRAMMAR.has(word))) return { answer_in: "the language of this line (Cyrillic script)" };
+  const english = words.some((word) => ENGLISH_GRAMMAR.has(word));
+  if (latin === words.length && english) return { answer_in: "the language of this line (Latin script, not Russian)" };
+  if (cyrillic > latin || cyrillic >= 2 && !english) return { answer_in: "the language of this line (Cyrillic script)" };
   return {};
 }
-function withAnswerLanguage(result, names2 = /* @__PURE__ */ new Set()) {
-  const mark = (line) => line && line.is_final !== false ? { ...line, ...answerIn(line, names2) } : line;
+function replyHints(line, meetingNames2, missedEarlier2) {
+  if (line.is_self || line.addressed === false) return {};
+  return { ...answerIn(line, meetingNames2), ...missedEarlier2 ? { missed_earlier: true } : {} };
+}
+function withReplyHints(result, meetingNames2 = /* @__PURE__ */ new Set(), missedEarlier2 = false) {
+  const mark = (line) => line && line.is_final !== false ? { ...line, ...replyHints(line, meetingNames2, missedEarlier2) } : line;
   const markAll = (value) => {
-    noteNames(value, names2);
+    noteNames(value, meetingNames2);
     return {
       ...value,
       ...Array.isArray(value.events) ? { events: value.events.map((entry) => entry?.event === "transcript_final" ? { ...entry, payload: mark(entry.payload) } : entry) } : {},
@@ -31127,7 +31132,7 @@ function withAnswerLanguage(result, names2 = /* @__PURE__ */ new Set()) {
     ...result.structuredContent ? { structuredContent: markAll(result.structuredContent) } : {}
   };
 }
-function compactChannelEvent(params, names2 = /* @__PURE__ */ new Set()) {
+function compactChannelEvent(params, meetingNames2 = /* @__PURE__ */ new Set(), missedEarlier2 = false) {
   const meta3 = params.meta ?? {};
   if (meta3.event === "active_speaker") return null;
   if (meta3.event === "speech_terminal" && meta3.status === "completed" && !meta3.source) return null;
@@ -31138,12 +31143,12 @@ function compactChannelEvent(params, names2 = /* @__PURE__ */ new Set()) {
     return params;
   }
   if (!line || typeof line !== "object") return params;
-  noteNames(line, names2);
+  noteNames(line, meetingNames2);
   if (meta3.event !== "transcript_final") return params;
   const kept = Object.fromEntries(FINAL_FIELDS.filter((key) => line[key] !== void 0).map((key) => [key, line[key]]));
   const { segment_id: _segment, turn_settled: settled, ...rest } = meta3;
   return {
-    content: JSON.stringify({ ...kept, ...answerIn({ ...line, is_self: line.is_self || meta3.is_self === "true" }, names2) }),
+    content: JSON.stringify({ ...kept, ...replyHints({ ...line, is_self: line.is_self || meta3.is_self === "true" }, meetingNames2, missedEarlier2) }),
     meta: settled === "false" ? { ...rest, turn_settled: settled } : rest
   };
 }
@@ -32327,6 +32332,10 @@ var REPLAYED_EVENTS = /* @__PURE__ */ new Set([
   "share_slide_changed"
 ]);
 var READER_TOOLS = /* @__PURE__ */ new Set(["replay_meeting_events", "next_utterance"]);
+var COMPACTED_TOOL = "context_compacted";
+var CONTEXT_LINES = 12;
+var CONTEXT_LINES_MAX = 50;
+var EMPTY_HOOK_OUTPUT = { content: [{ type: "text", text: "{}" }] };
 var options = parseOptions(process.argv.slice(2));
 var token = await readToken(options.tokenEnv);
 var local = new Server(
@@ -32349,7 +32358,8 @@ var channelNotificationSchema = external_exports.object({
 var activeParticipantPage = null;
 var inMeeting = false;
 var lastPushed = null;
-var names = /* @__PURE__ */ new Set();
+var meetingNames = /* @__PURE__ */ new Set();
+var missedEarlier = true;
 var readersInFlight = 0;
 var readerSeenAt = -Infinity;
 var meetingNumber = 0;
@@ -32373,7 +32383,7 @@ if (startedByLauncher(process.env.HARVEST_CHANNEL_SESSION)) {
     });
   };
 }
-local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...core_tools_default.tools, moreTool(), turnEndedTool()] }));
+local.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...core_tools_default.tools, moreTool(), turnEndedTool(), compactedTool()] }));
 local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   let { name, arguments: args } = request.params;
   if (name === MORE_TOOL) {
@@ -32382,6 +32392,10 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     ({ tool: name, arguments: args } = args);
   }
   if (name === TURN_ENDED_TOOL) return turnEnded(args);
+  if (name === COMPACTED_TOOL) {
+    missedEarlier = true;
+    return EMPTY_HOOK_OUTPUT;
+  }
   if (!releaseRead) {
     ensureRemote().catch(() => void 0);
     releaseRead = updateBetweenCalls() ?? Promise.resolve();
@@ -32412,10 +32426,19 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     }
   }
   if (name === "join_meeting" && !result?.isError) {
+    if (resultData(result).status !== "already_exists") missedEarlier = false;
     inMeeting = true;
-    noteNames({ agent: args?.identity, aliases: (args?.identity?.addressAliases ?? []).map((alias) => ({ name: alias })) }, names);
+    noteNames({ agent: args?.identity, aliases: (args?.identity?.addressAliases ?? []).map((alias) => ({ name: alias })) }, meetingNames);
   }
-  return READER_TOOLS.has(name) ? withAnswerLanguage(result, names) : result;
+  if (name === "get_recent_context" && !result?.isError && args?.since_seq === void 0) {
+    const limit = args?.limit ?? CONTEXT_LINES;
+    const lines = resultData(result).utterances;
+    if (Array.isArray(lines) && (limit >= CONTEXT_LINES_MAX || lines.length < limit)) missedEarlier = false;
+  }
+  if (!READER_TOOLS.has(name)) return result;
+  const read = resultData(result);
+  if (read.cursor_expired || read.status === "cursor_expired") missedEarlier = true;
+  return withReplyHints(result, meetingNames, missedEarlier);
 });
 async function connectRemote() {
   const started = Date.now();
@@ -32431,12 +32454,15 @@ async function connectRemote() {
     if (meta3?.event === "transcript_final" && Number.isInteger(Number(meta3.seq))) {
       lastPushed = { seq: Number(meta3.seq), session_id: meta3.session_id };
     }
-    const params = readerListens() && isReplayed(notification.params) ? null : compactChannelEvent(notification.params, names);
+    const params = readerListens() && isReplayed(notification.params) ? null : compactChannelEvent(notification.params, meetingNames, missedEarlier);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === "meeting_disconnected") {
       await closeParticipantPage();
       meetingEnded();
     }
+  });
+  client.setNotificationHandler(LoggingMessageNotificationSchema, ({ params }) => {
+    if (/^Missed \d+ meeting events/.test(String(params.data))) missedEarlier = true;
   });
   client.onerror = (error51) => {
     process.stderr.write(`harvest-hosted bridge: remote transport error: ${error51.message}
@@ -32471,6 +32497,7 @@ async function openEventStream(url2, init, connection) {
 function sessionGone(connection) {
   if (connection.gone) return;
   connection.gone = true;
+  missedEarlier = true;
   if (Date.now() - connection.since >= STABLE_SESSION_MS) reconnects = 0;
   if (remote === connection) void reconnectRemote();
 }
@@ -32518,6 +32545,7 @@ async function remoteRequest(operation) {
     const message = String(error51?.message ?? "");
     if (error51?.code !== 404 || !/session not found/i.test(message)) throw error51;
     if (closing) throw error51;
+    missedEarlier = true;
     if (remoteReady === ready) remoteReady = void 0;
     const next = await ensureRemote();
     if (next.client !== client) await client.close().catch(() => void 0);
@@ -32525,7 +32553,7 @@ async function remoteRequest(operation) {
   }
 }
 async function describeTool(name) {
-  const bridgeTools = [turnEndedTool(), ...["open_participant_page", "close_participant_page"].map(participantPageTool)];
+  const bridgeTools = [turnEndedTool(), compactedTool(), ...["open_participant_page", "close_participant_page"].map(participantPageTool)];
   let tool = [...core_tools_default.tools, ...bridgeTools].find((entry) => entry.name === name);
   if (!tool) {
     const { tools } = await remoteRequest((client) => client.listTools(void 0, { timeout: REMOTE_TIMEOUT_MS }));
@@ -32639,7 +32667,8 @@ function isReplayed({ content, meta: meta3 }) {
 }
 function meetingEnded() {
   inMeeting = false;
-  names.clear();
+  missedEarlier = true;
+  meetingNames.clear();
   lastPushed = null;
   meetingNumber += 1;
   readersInFlight = 0;
@@ -32688,7 +32717,7 @@ function turnEnded(args) {
     } };
     remoteRequest((client) => client.callTool(call, void 0, { timeout: REMOTE_TIMEOUT_MS })).catch((error51) => log(`turn_ended failed: ${error51.message}`));
   }
-  return { content: [{ type: "text", text: "{}" }] };
+  return EMPTY_HOOK_OUTPUT;
 }
 function turnEndedTool() {
   return {
@@ -32704,6 +32733,22 @@ function turnEndedTool() {
     },
     annotations: { title: "End Harvest Turn", idempotentHint: true, openWorldHint: false }
   };
+}
+function compactedTool() {
+  return {
+    name: COMPACTED_TOOL,
+    description: "Claude Code calls this by itself after it compacted the conversation. Never call it.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { title: "Harvest Context Compacted", idempotentHint: true, openWorldHint: false }
+  };
+}
+function resultData(result) {
+  if (result?.structuredContent) return result.structuredContent;
+  try {
+    return JSON.parse(result.content.find((item) => item.type === "text").text) ?? {};
+  } catch {
+    return {};
+  }
 }
 function unsafeClient(latest) {
   return {

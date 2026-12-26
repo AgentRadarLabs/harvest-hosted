@@ -52,7 +52,7 @@ async function check(url, label) {
     const { tools } = await client.listTools(undefined, { timeout: 3_000 });
     const listMs = Date.now() - started;
     assert.ok(tools.some((tool) => tool.name === 'join_meeting'), label);
-    assert.deepEqual(tools.slice(-2).map((tool) => tool.name), ['harvest_more', 'turn_ended'], label);
+    assert.deepEqual(tools.slice(-3).map((tool) => tool.name), ['harvest_more', 'turn_ended', 'context_compacted'], label);
     assert.doesNotMatch(stderr.join(''), /connecting to/, label);
     if (label === 'server down') {
       await assert.rejects(client.callTool({ name: 'join_meeting', arguments: {} }), /did not answer from this machine/);

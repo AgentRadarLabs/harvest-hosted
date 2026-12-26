@@ -123,7 +123,8 @@ try {
   assert.equal((await inCall.call('leave_meeting')).content[0].text, 'ok');
   await settle(() => installs().length === 1, 'the update runs once the meeting ends');
   assert.deepEqual(installs(), ['--runtime claude-code --upgrade']);
-  assert.match(inCall.stderr(), new RegExp(`installed Harvest ${next.replaceAll('.', '\\.')}; it loads at the next session start`));
+  // The bridge logs this once the installer has exited, a moment after the installer wrote its own log.
+  await settle(() => inCall.stderr().includes(`installed Harvest ${next}; it loads at the next session start`), 'the installed release is logged');
 
   // 2. Below the published minimum while idle: the first call reads the release, so meeting calls are refused (leave
   // is not), and it updates in the background.
