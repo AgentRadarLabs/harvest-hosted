@@ -4,6 +4,12 @@
 
 const FINAL_FIELDS = ['speaker', 'text', 'segment_id', 'seq', 'addressed', 'overlaps_bot_speech'];
 
+/** A value of `missedEarlier`: the agent read all that get_recent_context returns, but the call has older lines. */
+export const OLDER_LINES = 'older_lines';
+
+// The rule is in the mark itself: as a rule of the skill alone, a fork did not follow it (evals/answers, older-fork-*).
+const OLDER_LINES_HINT = 'No tool returns them, so do not read again. If the answer is not in what you have: a fork says "Let me check." and sends main an ASK before it says it did not hear it; without a fork, say only that you did not hear it.';
+
 const MIN_WORDS = 3;
 // Words no Russian sentence with English terms has; an English sentence nearly always has one.
 const ENGLISH_GRAMMAR = new Set(('the a an is are was were be do does did has have had will would can could should what when where who why how which '
@@ -38,11 +44,13 @@ function answerIn({ text }, meetingNames) {
 
 /**
  * What the bridge adds to a line the agent is to answer: answer_in, and missed_earlier while a part of the call is not in
- * what the agent has. The agent cannot tell that by itself, and would deny what somebody said in that part.
+ * what the agent has, or older_lines_unread when only lines it cannot read any more are missing. The agent cannot tell
+ * that by itself, and would deny what somebody said in that part.
  */
 function replyHints(line, meetingNames, missedEarlier) {
   if (line.is_self || line.addressed === false) return {};
-  return { ...answerIn(line, meetingNames), ...(missedEarlier ? { missed_earlier: true } : {}) };
+  const missed = missedEarlier === OLDER_LINES ? { older_lines_unread: OLDER_LINES_HINT } : missedEarlier ? { missed_earlier: true } : {};
+  return { ...answerIn(line, meetingNames), ...missed };
 }
 
 /** Adds the reply hints to the final lines of a replay_meeting_events or next_utterance result; anything else stays as it is. */

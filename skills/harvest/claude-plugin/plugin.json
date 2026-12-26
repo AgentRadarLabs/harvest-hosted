@@ -1,0 +1,30 @@
+{
+  "name": "harvest",
+  "description": "Tells Harvest when a Claude Code turn ends, so a meeting line the agent chose not to answer stops the waiting sounds.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "harvest-hosted",
+            "tool": "turn_ended",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "harvest-hosted",
+            "tool": "context_compacted",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

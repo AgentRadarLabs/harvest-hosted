@@ -81,13 +81,23 @@ try {
   await call('join_meeting', { url });
   await until(() => streams.length === 1, 'SSE stream');
   assert.equal(await missed(), true, 'the body was in the call before this join');
+  const older = async () => { const line = await pushed('What did Ben say?'); return /ASK/.test(line.older_lines_unread) && line.missed_earlier === undefined; };
   answers.get_recent_context = lines(12);
   await call('get_recent_context');
   assert.equal(await missed(), true, 'there may be more than 12 lines');
   await call('get_recent_context', { since_seq: 3, limit: 50 });
   assert.equal(await missed(), true, 'only the lines after a cursor');
+  // A long call: 50 full lines are all that can be read, but older ones may exist, so a weaker mark stays.
+  answers.get_recent_context = lines(50);
   await call('get_recent_context', { limit: 50 });
-  assert.equal(await missed(), false, 'everything Harvest has was read');
+  assert.equal(await older(), true, 'the call may have lines older than the 50');
+  await call('join_meeting', { url });
+  assert.equal(await older(), true, 'joining the same call again finds no older lines');
+  assert.deepEqual(await call('context_compacted'), {});
+  assert.equal(await missed(), true, 'a new loss needs a new read');
+  answers.get_recent_context = lines(49);
+  await call('get_recent_context', { limit: 50 });
+  assert.deepEqual([await missed(), await older()], [false, false], 'everything Harvest has was read');
   await call('join_meeting', { url });
   assert.equal(await missed(), false, 'joining the same call again loses nothing');
 
@@ -125,10 +135,13 @@ try {
   answers.join_meeting = { status: 'accepted', operation_id: 'op-2' };
   await call('join_meeting', { url, async: true, identity: { name: 'Ассистент', addressAliases: ['Помощник'] } });
   assert.equal(await missed(), false, 'this process brought the body to the call');
+  answers.get_recent_context = lines(50);
+  await call('get_recent_context', { limit: 50 });
+  assert.equal(await older(), false, 'a full page takes nothing from an agent that heard the whole call');
   assert.match((await pushed('Ассистент, what did they say?')).answer_in, /Latin/, 'the name given at the join');
   assert.match((await pushed('Помощник, what did they say?')).answer_in, /Latin/, 'an alias given at the join');
   assert.equal((await pushed('Борис, what did they say?')).answer_in, undefined, 'a name of the last meeting counts as a word again');
-  console.log(`PASS reply_hints=green missed_signals=5 meeting_names=green lines=${received.length}`);
+  console.log(`PASS reply_hints=green missed_signals=5 older_lines=green meeting_names=green lines=${received.length}`);
 } finally {
   await client?.close().catch(() => undefined);
   for (const stream of streams) stream.end();
