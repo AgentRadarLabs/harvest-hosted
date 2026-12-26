@@ -31084,6 +31084,33 @@ import { fileURLToPath } from "node:url";
 
 // scripts/channel-events.mjs
 var FINAL_FIELDS = ["speaker", "text", "segment_id", "seq", "addressed", "overlaps_bot_speech"];
+function answerIn({ text, is_self: self, addressed }) {
+  if (typeof text !== "string" || self || addressed === false) return {};
+  if (new RegExp("\\p{Script=Cyrillic}{2}", "u").test(text)) return { answer_in: "the language of this line (Cyrillic script)" };
+  if (new RegExp("\\p{Script=Latin}{2}", "u").test(text)) return { answer_in: "the language of this line (Latin script, not Russian)" };
+  return {};
+}
+function withAnswerLanguage(result) {
+  const mark = (line) => line && line.is_final !== false ? { ...line, ...answerIn(line) } : line;
+  const markAll = (value) => ({
+    ...value,
+    ...Array.isArray(value.events) ? { events: value.events.map((entry) => entry?.event === "transcript_final" ? { ...entry, payload: mark(entry.payload) } : entry) } : {},
+    ...Array.isArray(value.utterances) ? { utterances: value.utterances.map(mark) } : {}
+  });
+  const inText = (item) => {
+    if (item.type !== "text") return item;
+    try {
+      return { ...item, text: JSON.stringify(markAll(JSON.parse(item.text))) };
+    } catch {
+      return item;
+    }
+  };
+  return {
+    ...result,
+    ...result.content ? { content: result.content.map(inText) } : {},
+    ...result.structuredContent ? { structuredContent: markAll(result.structuredContent) } : {}
+  };
+}
 function compactChannelEvent(params) {
   const meta3 = params.meta ?? {};
   if (meta3.event === "active_speaker") return null;
@@ -31098,7 +31125,7 @@ function compactChannelEvent(params) {
   if (!line || typeof line !== "object") return params;
   const kept = Object.fromEntries(FINAL_FIELDS.filter((key) => line[key] !== void 0).map((key) => [key, line[key]]));
   const { segment_id: _segment, turn_settled: settled, ...rest } = meta3;
-  return { content: JSON.stringify(kept), meta: settled === "false" ? { ...rest, turn_settled: settled } : rest };
+  return { content: JSON.stringify({ ...kept, ...answerIn({ ...line, is_self: line.is_self || meta3.is_self === "true" }) }), meta: settled === "false" ? { ...rest, turn_settled: settled } : rest };
 }
 
 // scripts/core-tools.json
@@ -32279,6 +32306,7 @@ var REPLAYED_EVENTS = /* @__PURE__ */ new Set([
   "share_video_ended",
   "share_slide_changed"
 ]);
+var READER_TOOLS = /* @__PURE__ */ new Set(["replay_meeting_events", "next_utterance"]);
 var options = parseOptions(process.argv.slice(2));
 var token = await readToken(options.tokenEnv);
 var local = new Server(
@@ -32363,7 +32391,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     }
   }
   if (name === "join_meeting" && !result?.isError) inMeeting = true;
-  return result;
+  return READER_TOOLS.has(name) ? withAnswerLanguage(result) : result;
 });
 async function connectRemote() {
   const started = Date.now();

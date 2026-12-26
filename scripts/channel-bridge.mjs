@@ -14,7 +14,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { compactChannelEvent } from './channel-events.mjs';
+import { compactChannelEvent, withAnswerLanguage } from './channel-events.mjs';
 import CORE from './core-tools.json' with { type: 'json' };
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
 import { fetchRelease, installRelease, installedRuntime, versionBelow } from './self-update.mjs';
@@ -45,6 +45,7 @@ const TURN_ENDED_TOOL = 'turn_ended';
 // reader dies, pushes come back after it.
 const REPLAYED_EVENTS = new Set(['transcript_final', 'transcript_partial', 'participant_joined', 'participant_left',
   'participant_command', 'chat_received', 'speech_started', 'speech_terminal', 'share_video_ended', 'share_slide_changed']);
+const READER_TOOLS = new Set(['replay_meeting_events', 'next_utterance']);
 const options = parseOptions(process.argv.slice(2));
 const token = await readToken(options.tokenEnv);
 const local = new Server(
@@ -143,7 +144,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     }
   }
   if (name === 'join_meeting' && !result?.isError) inMeeting = true;
-  return result;
+  return READER_TOOLS.has(name) ? withAnswerLanguage(result) : result;
 });
 
 async function connectRemote() {

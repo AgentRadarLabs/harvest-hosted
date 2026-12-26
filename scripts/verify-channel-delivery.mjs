@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { z } from 'zod';
+import { withAnswerLanguage } from './channel-events.mjs';
 
 const streams = new Map();
 const received = [];
@@ -135,9 +136,21 @@ try {
   emit('session-1', { content: JSON.stringify(finalLine), meta: finalMeta }, false);
   await until(() => received.length === 11);
   assert.deepEqual(received[10], {
-    content: JSON.stringify({ speaker: 'Anton', text: 'Сколько стоит?', segment_id: 'seg-7', seq: 7, addressed: true }),
+    content: JSON.stringify({ speaker: 'Anton', text: 'Сколько стоит?', segment_id: 'seg-7', seq: 7, addressed: true,
+      answer_in: 'the language of this line (Cyrillic script)' }),
     meta: { event: 'transcript_final', session_id: 'primary', seq: '7', is_self: 'false', reminder: 'Stay interactive.' },
   }, 'quiet events dropped and the final trimmed');
+  // A reader's result says the language to answer in too: only on people's final lines meant for the agent.
+  const line = (payload) => ({ event_id: 1, event: 'transcript_final', payload });
+  const read = { status: 'ok', next_event_id: 1, events: [line({ text: 'Nova, when is the launch?', addressed: true }),
+    line({ text: 'Что с deployment pipeline?' }), line({ text: 'Thanks, Ben.', addressed: false }), line({ text: 'Noted.', is_self: true }),
+    line({ text: '14.' }), { event_id: 2, event: 'chat_received', payload: { text: 'hello' } }] };
+  const marked = withAnswerLanguage({ ...toolResult(read), structuredContent: read });
+  assert.deepEqual(JSON.parse(marked.content[0].text), marked.structuredContent);
+  assert.deepEqual(marked.structuredContent.events.map((entry) => entry.payload.answer_in?.match(/Latin|Cyrillic/)[0]),
+    ['Latin', 'Cyrillic', undefined, undefined, undefined, undefined]);
+  assert.equal(withAnswerLanguage({ structuredContent: { utterances: [{ text: 'Nova, wh', is_final: false }] } }).structuredContent.utterances[0].answer_in, undefined);
+  assert.deepEqual(withAnswerLanguage({ isError: true, content: [{ type: 'text', text: 'no session' }] }), { isError: true, content: [{ type: 'text', text: 'no session' }] });
   const finalBytes = { before: JSON.stringify({ content: JSON.stringify(finalLine), meta: finalMeta }).length,
     after: JSON.stringify(received[10]).length };
 

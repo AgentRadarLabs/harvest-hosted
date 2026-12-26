@@ -23,6 +23,8 @@ const allowedTopLevel = new Set([
   // an explicit file list, and the packed-contents assertion below fails if anything from here
   // ever reaches npm.
   'evidence', 'docs',
+  // Offline evals of the skill's answers; repository-only too.
+  'evals',
   'node_modules', 'package-lock.json', 'package.json',
   // Hosted release records (scripts/release-hosted.mjs) and its local output.
   'releases.json', 'dist',
