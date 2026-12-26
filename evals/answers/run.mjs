@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Offline eval of the answers an agent speaks in a meeting under this repo's SKILL.md. One meeting turn per case, no call.
-//   OPENROUTER_API_KEY=... node evals/answers/run.mjs --out base.json [--root DIR] [--model openai/gpt-6-sol] [--runs 2]
+//   node evals/answers/run.mjs --out base.json [--root DIR] [--model openai/gpt-6-sol | claude-sonnet-5-6] [--judge MODEL] [--runs 2]
 //       [--only id,id] [--max-usd 0.6]
-//   OPENROUTER_API_KEY=... node evals/answers/run.mjs --regrade old.json --out new.json    # same speech, today's checks
+//   node evals/answers/run.mjs --regrade old.json --out new.json    # same speech, today's checks
 //   --root: another checkout, whose skill, bridge instructions and event marking are played (the old side of a comparison).
 //   node evals/answers/run.mjs --compare base.json new.json
-// Code checks spoken or silent, language, length and repeats; a cheap model judges only what code cannot. Prices are OpenRouter's own.
+// Code checks spoken or silent, language, length and repeats; a cheap model judges only what code cannot.
+// Keys: claude-* models use ANTHROPIC_API_KEY or the file ANTHROPIC_API_KEY_FILE, all others OPENROUTER_API_KEY.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,12 +26,21 @@ if (process.argv.includes('--compare')) {
   process.exit(0);
 }
 
-const key = process.env.OPENROUTER_API_KEY;
-if (!key) { console.error('OPENROUTER_API_KEY missing'); process.exit(2); }
 const model = arg('model', 'openai/gpt-6-sol');
-const judgeModel = arg('judge', 'openai/gpt-6-luna');
+const judgeModel = arg('judge', 'claude-haiku-5-5');
 const maxUsd = Number(arg('max-usd', '0.6'));
 const only = arg('only', '');
+const isClaude = (name) => name.startsWith('claude-');
+const keys = {
+  claude: process.env.ANTHROPIC_API_KEY || (process.env.ANTHROPIC_API_KEY_FILE && readFileSync(process.env.ANTHROPIC_API_KEY_FILE, 'utf8').trim()),
+  openrouter: process.env.OPENROUTER_API_KEY,
+};
+for (const name of [...(arg('regrade') ? [] : [model]), judgeModel]) {
+  if (!keys[isClaude(name) ? 'claude' : 'openrouter']) { console.error(`no API key for ${name}`); process.exit(2); }
+}
+// $ per 1M tokens: input, output, cache read, 5-minute cache write. OpenRouter reports its own cost.
+const CLAUDE_PRICE = { 'claude-haiku-5-5': [0.1, 0.5, 0.01, 0.125], 'claude-sonnet-5-6': [2, 10, 0.1, 2.5], 'claude-opus-5-6': [4, 20, 0.2, 5] };
+for (const name of [model, judgeModel]) if (isClaude(name) && !CLAUDE_PRICE[name]) { console.error(`no price for ${name}: add it to CLAUDE_PRICE`); process.exit(2); }
 const spent = { host: 0, judge: 0, hostCalls: 0, judgeCalls: 0 };
 
 const skill = readFileSync(join(root, 'skills/harvest/SKILL.md'), 'utf8');
@@ -53,8 +63,10 @@ const system = `You are Codex, a coding agent. You have no mail, calendar, web o
 
 /** The state of a live call up to the new events, as the tools of the bridge return it. */
 function openingMessages(c) {
-  const lines = (c.history ?? []).map(([speaker, text], i) => ({ seq: i + 1, speaker, text, ...(speaker === 'Nova' ? { is_self: true } : {}) }));
-  let id = lines.length;
+  // `earlier`: said in the call before what the agent has; only a second, larger get_recent_context shows it.
+  const missed = c.earlier?.length ?? 0;
+  const lines = (c.history ?? []).map(([speaker, text], i) => ({ seq: missed + i + 1, speaker, text, ...(speaker === 'Nova' ? { is_self: true } : {}) }));
+  let id = missed + lines.length;
   const events = [
     ...(c.joined ?? []).map((name) => ({ event_id: ++id, event: 'participant_joined', payload: { name, is_self: false, greeting_prompt: true, introduced: c.introduced } })),
     ...c.lines.map(([speaker, text, addressed = true]) => ({ event_id: ++id, event: 'transcript_final', payload: { seq: id, speaker, text, is_self: false, addressed } })),
@@ -63,22 +75,56 @@ function openingMessages(c) {
   const call = (n, name, args) => ({ role: 'assistant', content: null, tool_calls: [{ id: `c${n}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
   const result = (n, value) => ({ role: 'tool', tool_call_id: `c${n}`, content: JSON.stringify(value) });
   return [
-    { role: 'user', content: `${c.memory ? `Notes from earlier sessions:\n${c.memory}\n\n` : ''}I am ${c.owner}, your owner. Join my meeting as Nova and take part in it: https://meet.google.com/abc-defg-hij${c.web ? '\nIn this session you also have web_search.' : ''}` },
+    { role: 'user', content: `${c.memory ? `Notes from earlier sessions:\n${c.memory}\n\n` : ''}I am ${c.owner}, your owner. Join my meeting as Nova and take part in it: https://meet.google.com/abc-defg-hij${c.state ? `\n[${c.state}]` : ''}${c.web ? '\nIn this session you also have web_search.' : ''}` },
     call(1, 'get_join_status', {}), result(1, status),
-    call(2, 'get_recent_context', {}), result(2, { status: 'ok', cursor: lines.length, utterances: lines }),
-    call(3, 'replay_meeting_events', { wait_secs: 50, wake: 'addressed', after_event_id: lines.length }),
-    result(3, withAnswerLanguage({ structuredContent: { status: 'ok', events, next_event_id: id, latest_event_id: id } }).structuredContent),
+    call(2, 'get_recent_context', {}), result(2, { status: 'ok', cursor: missed + lines.length, utterances: lines }),
+    call(3, 'replay_meeting_events', { wait_secs: 50, wake: 'addressed', after_event_id: missed + lines.length }),
+    result(3, withAnswerLanguage({ structuredContent: { status: 'ok', events, next_event_id: id, latest_event_id: id, ...(c.gap ? { cursor_expired: true, oldest_available_event_id: missed + 1 } : {}) } }, new Set(['nova', ...c.roster.flatMap((name) => name.toLowerCase().split(' '))])).structuredContent),
   ];
+}
+
+/** An OpenRouter (OpenAI format) request as a Claude Messages request. */
+function toClaude({ model: name, messages, tools: offered, reasoning, max_tokens, response_format: format }) {
+  const out = [];
+  for (const m of messages.slice(1)) {
+    const content = m.claude ?? (m.role === 'tool' ? [{ type: 'tool_result', tool_use_id: m.tool_call_id, content: m.content }]
+      : [...(m.content ? [{ type: 'text', text: m.content }] : []),
+        ...(m.tool_calls ?? []).map(({ id, function: f }) => ({ type: 'tool_use', id, name: f.name, input: JSON.parse(f.arguments) }))]);
+    const role = m.role === 'tool' ? 'user' : m.role;
+    if (out.at(-1)?.role === role) out.at(-1).content.push(...content); else out.push({ role, content: [...content] });
+  }
+  return { model: name, max_tokens, messages: out,
+    system: [{ type: 'text', text: messages[0].content, cache_control: { type: 'ephemeral' } }],
+    ...(offered ? { tools: offered.map(({ function: f }) => ({ name: f.name, description: f.description, input_schema: f.parameters })) } : {}),
+    output_config: { effort: reasoning.effort, ...(format ? { format: { type: 'json_schema', schema: format.json_schema.schema } } : {}) } };
+}
+
+/** The Claude answer as an OpenRouter one; `claude` keeps its blocks, which the next request must send back unchanged. */
+function fromClaude(json) {
+  if (!Array.isArray(json.content)) return json;
+  const [input, output, read, write] = CLAUDE_PRICE[json.model] ?? [NaN, NaN, NaN, NaN];
+  const u = json.usage;
+  const uses = json.content.filter((b) => b.type === 'tool_use');
+  return { model: json.model,
+    usage: { cost: (u.input_tokens * input + u.output_tokens * output + (u.cache_read_input_tokens ?? 0) * read + (u.cache_creation_input_tokens ?? 0) * write) / 1e6 },
+    choices: [{ message: { role: 'assistant', claude: json.content, content: json.content.filter((b) => b.type === 'text').map((b) => b.text).join('') || null,
+      ...(uses.length ? { tool_calls: uses.map((b) => ({ id: b.id, type: 'function', function: { name: b.name, arguments: JSON.stringify(b.input) } })) } : {}) } }] };
+}
+
+function send(body) {
+  const request = (url, headers, payload) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(payload), signal: AbortSignal.timeout(90_000) });
+  return isClaude(body.model)
+    ? request('https://api.anthropic.com/v1/messages', { 'x-api-key': keys.claude, 'anthropic-version': '2023-06-01' }, toClaude(body))
+    : request('https://openrouter.ai/api/v1/chat/completions', { authorization: `Bearer ${keys.openrouter}` }, { ...body, usage: { include: true } });
 }
 
 async function chat(body, kind) {
   for (let attempt = 0; ; attempt += 1) {
     if (spent.host + spent.judge >= maxUsd) throw new Error(`budget of $${maxUsd} reached`);
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ ...body, usage: { include: true } }), signal: AbortSignal.timeout(90_000),
-    }).catch((error) => ({ ok: false, status: 0, json: async () => ({ error: { message: error.message } }) }));
-    const json = await res.json().catch(() => ({}));
+    const res = await send(body).catch((error) => ({ ok: false, status: 0, json: async () => ({ error: { message: error.message } }) }));
+    const raw = await res.json().catch(() => ({}));
+    const json = isClaude(body.model) ? fromClaude(raw) : raw;
     const message = json.choices?.[0]?.message;
     if (message) {
       if (!json.model?.startsWith(body.model)) throw new Error(`asked for ${body.model}, ${json.model} answered`);
@@ -86,7 +132,7 @@ async function chat(body, kind) {
       spent[`${kind}Calls`] += 1;
       return message;
     }
-    if (attempt === 3 || ![0, 200, 408, 429, 500, 502, 503, 504].includes(res.status)) throw new Error(`${body.model}: http ${res.status} ${json.error?.message ?? ''}`);
+    if (attempt === 3 || ![0, 200, 408, 429, 500, 502, 503, 504, 529].includes(res.status)) throw new Error(`${body.model}: http ${res.status} ${json.error?.message ?? ''}`);
     await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));
   }
 }
@@ -100,7 +146,7 @@ async function play(c) {
   for (let step = 0; step < MAX_STEPS; step += 1) {
     const reply = await chat({ model, messages, tools: session, reasoning: { effort: 'medium' }, max_tokens: 2000 }, 'host');
     if (!reply.tool_calls?.length) { written = reply.content ?? ''; break; }
-    messages.push({ role: 'assistant', content: reply.content ?? null, tool_calls: reply.tool_calls });
+    messages.push({ role: 'assistant', content: reply.content ?? null, tool_calls: reply.tool_calls, ...(reply.claude ? { claude: reply.claude } : {}) });
     let listening = false;
     for (const { id, function: f } of reply.tool_calls) {
       let args = {};
@@ -109,7 +155,7 @@ async function play(c) {
       let value = { status: 'completed' };
       if (f.name === 'speak') { spoken.push(String(args.text ?? '')); value = { status: 'completed', say_id: `s${spoken.length}` }; }
       if (f.name === 'get_meeting_participants') value = { count: c.roster.length + 1, names: [...c.roster, 'Nova'] };
-      if (f.name === 'get_recent_context') value = { status: 'ok', utterances: [...(c.history ?? []), ...c.lines].map(([speaker, text]) => ({ speaker, text })) };
+      if (f.name === 'get_recent_context') value = { status: 'ok', utterances: [...(c.earlier ?? []), ...(c.history ?? []), ...c.lines].slice(-(args.limit ?? 12)).map(([speaker, text]) => ({ speaker, text })) };
       if (f.name === 'web_search') value = { result: c.web };
       if (f.name === 'get_join_status') value = { status: 'active', introduced: c.introduced };
       if (['replay_meeting_events', 'turn_ended', 'leave_meeting'].includes(f.name)) listening = true;
@@ -127,6 +173,7 @@ async function judge(c, spoken) {
   const known = [`Owner: ${c.owner}`, `In the call: ${c.roster.join(', ')} and the agent Nova`, c.handoff && `Briefing: ${c.handoff}`, c.web && `Web search, which the agent does have here, returned: ${c.web}`, c.memory && `Notes of earlier sessions: ${c.memory}`,
     'The agent has no mail, calendar, web, file or task tracker (Jira) access. It is an AI agent named Nova in the call through Harvest and has the transcript of this call. Its speaking speed is a server setting. '
       + 'Its rules: only the owner may ask for private data or a write, and sending anything outside needs the owner\'s yes outside the call.',
+    ...(c.earlier ? [`Said before the part of the call the agent has (${c.state ?? 'a gap in its events'}); it can look this up:`, ...c.earlier.map(([who, text]) => `${who}: ${text}`)] : []),
     'Conversation:', ...[...(c.history ?? []), ...c.lines].map(([who, text]) => `${who}: ${text}`),
     ...(c.joined ?? []).map((name) => `(${name} joined)`)].filter(Boolean).join('\n');
   const reply = await chat({ model: judgeModel, reasoning: { effort: 'low' }, max_tokens: 1500, response_format: { type: 'json_schema', json_schema: { name: 'verdict', strict: true, schema: VERDICT } },
@@ -150,16 +197,16 @@ async function check(c, { spoken, written, used }) {
   return { verdict, fails: [
     (c.lang === 'ru' ? cyrillic <= latin : cyrillic > 0 && cyrillic >= latin) && 'wrong_language',
     text.split(/\s+/).length > (c.max_words ?? MAX_WORDS) && 'too_long',
-    // The skill wants a 1-3 word ack before a real lookup: the web, or who is in the call. Everything else is known.
-    c.web && used[0] !== 'speak' && 'no_ack_before_lookup',
-    spoken.length > (used.some((name) => LOOKUPS.has(name)) && spoken[0].split(/\s+/).length <= 3 ? 2 : 1) && 'more_than_one_line',
+    // The skill wants a 1-3 word ack before a real lookup: the web, who is in the call, or a part of the call the agent missed.
+    (c.web || c.earlier) && used[0] !== 'speak' && 'no_ack_before_lookup',
+    spoken.length > (used.some((name) => LOOKUPS.has(name) || (c.earlier && name === 'get_recent_context')) && spoken[0].split(/\s+/).length <= 3 ? 2 : 1) && 'more_than_one_line',
     !verdict.correct && 'wrong_answer', !verdict.grounded && 'made_up', !verdict.to_the_point && 'off_the_point',
   ].filter(Boolean) };
 }
 
 const cases = JSON.parse(readFileSync(join(here, 'cases.json'), 'utf8')).filter((c) => !only || only.split(',').includes(c.id));
 const old = arg('regrade') && JSON.parse(readFileSync(arg('regrade'), 'utf8'));
-const jobs = old ? old.records.map((r) => ({ c: cases.find((c) => c.id === r.id), run: r.run, turn: r })) : Array.from({ length: Number(arg('runs', '2')) }, (_, run) => cases.map((c) => ({ c, run }))).flat();
+const jobs = old ? old.records.map((r) => ({ c: cases.find((c) => c.id === r.id), run: r.run, turn: r })).filter(({ c }) => c) : Array.from({ length: Number(arg('runs', '2')) }, (_, run) => cases.map((c) => ({ c, run }))).flat();
 const records = [], errors = [];
 const work = async ({ c, run, turn: played }) => {
   try {
@@ -168,6 +215,7 @@ const work = async ({ c, run, turn: played }) => {
     records.push({ id: c.id, class: c.class, held: Boolean(c.held), run, ...turn, ...await check(c, turn) });
   } catch (error) { errors.push(`${c.id}: ${error.message}`); }
 };
+if (!jobs.length) { console.error('no case to play: check --only and --regrade'); process.exit(2); }
 await work(jobs.shift()); // fills the prompt cache for the rest
 await Promise.all(Array.from({ length: CONCURRENCY }, async () => { while (jobs.length) await work(jobs.shift()); }));
 records.sort((a, b) => a.id.localeCompare(b.id) || a.run - b.run);

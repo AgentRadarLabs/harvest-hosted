@@ -14,7 +14,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { compactChannelEvent, withAnswerLanguage } from './channel-events.mjs';
+import { compactChannelEvent, noteNames, withAnswerLanguage } from './channel-events.mjs';
 import CORE from './core-tools.json' with { type: 'json' };
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
 import { fetchRelease, installRelease, installedRuntime, versionBelow } from './self-update.mjs';
@@ -71,6 +71,8 @@ let activeParticipantPage = null;
 let inMeeting = false;
 // The newest transcript line pushed to the client: { seq, session_id }. Cleared when the meeting ends.
 let lastPushed = null;
+// The words of the names in this meeting: they say nothing about a line's language (answer_in).
+const names = new Set();
 let readersInFlight = 0;
 let readerSeenAt = -Infinity;
 // Counts ended meetings: a reader call that outlives its meeting says nothing about the next one.
@@ -143,8 +145,11 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
       meetingEnded();
     }
   }
-  if (name === 'join_meeting' && !result?.isError) inMeeting = true;
-  return READER_TOOLS.has(name) ? withAnswerLanguage(result) : result;
+  if (name === 'join_meeting' && !result?.isError) {
+    inMeeting = true;
+    noteNames({ agent: args?.identity, aliases: (args?.identity?.addressAliases ?? []).map((alias) => ({ name: alias })) }, names);
+  }
+  return READER_TOOLS.has(name) ? withAnswerLanguage(result, names) : result;
 });
 
 async function connectRemote() {
@@ -161,7 +166,7 @@ async function connectRemote() {
     if (meta?.event === 'transcript_final' && Number.isInteger(Number(meta.seq))) {
       lastPushed = { seq: Number(meta.seq), session_id: meta.session_id };
     }
-    const params = readerListens() && isReplayed(notification.params) ? null : compactChannelEvent(notification.params);
+    const params = readerListens() && isReplayed(notification.params) ? null : compactChannelEvent(notification.params, names);
     if (params) await local.notification({ ...notification, params });
     if (notification.params.meta?.event === 'meeting_disconnected') {
       await closeParticipantPage();
@@ -404,6 +409,7 @@ function isReplayed({ content, meta }) {
 
 function meetingEnded() {
   inMeeting = false;
+  names.clear();
   lastPushed = null;
   meetingNumber += 1;
   readersInFlight = 0;
