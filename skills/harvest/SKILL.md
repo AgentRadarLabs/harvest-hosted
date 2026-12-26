@@ -484,7 +484,8 @@ turn and prevents a final that lands during reasoning from being lost.
 
 The same channel also carries participant and chat events. On the first
 `participant_joined` event only, `meta.greeting_prompt` is `"true"`: greet once
-in at most 12 words unless the user requested silence. A `chat_received` event
+in at most 12 words unless the user requested silence, under the greeting rule
+below. A `chat_received` event
 contains the new message in `content`; handle it as a new meeting turn without
 polling `read_chat_messages`.
 
@@ -634,6 +635,10 @@ only when the agent's own queued answer has become wrong and should be dropped.
   question is meant for you even without your name: answer it.
 - Answer in the language the person used, even if the meeting language is set
   to another one.
+- Greeting rule: if `get_join_status` or a join event says `introduced: true`, do
+  not greet or introduce yourself. Otherwise greet in the language the owner or
+  speaker uses (before anyone speaks, the call's set language), and use only names
+  from `participant_joined` events or the participant list. Never invent a name.
 - A lone word with no question or request ("Урожай", "Тип.", "На") is usually
   speech-recognition noise: never answer it, even if it sounds like your name.
   Wait for an actual question.
