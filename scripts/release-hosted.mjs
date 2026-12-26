@@ -58,12 +58,13 @@ try {
   // Other installed skill files: their hashes go to install.mjs too, so a later release can --upgrade them.
   const installed = Object.fromEntries(pkg.files.filter((file) => /^skills\/harvest\/(fork|claude-plugin)\//.test(file))
     .map((file) => [file.split('/').pop(), sha256(readFileSync(resolve(staged, file)))]));
+  // First: it stops the release when install.mjs has no entry for a file, and then nothing is recorded yet.
+  rememberInstalled(record, installed);
   writeFileSync(resolve(out, 'harvest-hosted.json'), `${JSON.stringify({
     version, tarball: tarballUrl, sha256: record.tarball_sha256, minimum: releases.minimum }, null, 2)}\n`);
 
   releases.releases[version] = record;
   writeFileSync(releasesPath, `${JSON.stringify(releases, null, 2)}\n`);
-  rememberInstalled(record, installed);
   writeFileSync(resolve(root, 'README.md'), pinReadme(readFileSync(resolve(root, 'README.md'), 'utf8')));
   console.log(JSON.stringify({ version, out, ...record }, null, 2));
 } finally {
@@ -92,6 +93,5 @@ function rememberInstalled({ skill_sha256: skill, bundle_sha256: bridge }, other
 }
 
 function fail(message) {
-  console.error(`release-hosted: ${message}`);
-  process.exit(1);
+  throw new Error(`release-hosted: ${message}`); // not process.exit: that would skip the cleanup of the stage folder
 }
