@@ -65,7 +65,10 @@ for (const text of [skill, brief]) {
   assert.match(flat(text), /anybody in the call clearly asks you to leave/);
   assert.match(flat(text), /`removed_from_meeting`[^.]*the host put you out[^.]*never rejoin/);
   assert.match(flat(text), /Any other reason, or none: do not rejoin/);
+  assert.match(flat(text), /again, once per call, only after a drop: `heartbeat_lease_expired`, `body_container_exited`, `body_hung`, `call_lost`, `error` or `timeout`\./);
 }
+assert.match(flat(skill), /Anyone in the call may dismiss you/);
+assert.match(flat(skill), /leave without user authority for that meeting, except when someone in the call asks you to leave/);
 assert.doesNotMatch(brief, /__[A-Z_]+__/, 'unfilled placeholder');
 
 // Agents never start another Claude process; the lean voice session is a command the user runs.
