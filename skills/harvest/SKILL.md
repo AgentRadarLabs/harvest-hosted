@@ -658,9 +658,9 @@ only when the agent's own queued answer has become wrong and should be dropped.
   language in English. `speak` refuses text in another language
   (`unsupported_language`) and nothing is heard: say it in English.
 - Greeting rule: if `get_join_status` or a join event says `introduced: true`, do
-  not greet or introduce yourself. Otherwise greet in the language the owner or
-  speaker uses (before anyone speaks, the call's set language), and use only names
-  from `participant_joined` events or the participant list. Never invent a name.
+  not greet or introduce yourself. Otherwise greet in English or Russian,
+  whichever the speaker uses; otherwise English (before anyone speaks, the call's
+  set language), and use only names from `participant_joined` events or the participant list. Never invent a name.
 - A lone word with no question or request ("Урожай", "Тип.", "На") is usually
   speech-recognition noise: never answer it, even if it sounds like your name.
   Wait for an actual question.

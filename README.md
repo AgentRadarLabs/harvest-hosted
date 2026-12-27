@@ -6,6 +6,8 @@ and participate in a Google Meet that you are authorized to access.
 
 For product integrations, follow the [partner quickstart](docs/partner-quickstart.md): install, join, hear/speak, account API and capacity contracts.
 
+Harvest hears and speaks English and Russian only. No other language is supported.
+
 ## Primary setup
 
 The agent registers itself: after installing, it runs

@@ -31082,14 +31082,9 @@ import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-// scripts/channel-events.mjs
-var FINAL_FIELDS = ["speaker", "text", "segment_id", "seq", "addressed", "overlaps_bot_speech"];
-var OLDER_LINES = "older_lines";
-var OLDER_LINES_HINT = 'No tool returns them, so do not read again. If the answer is not in what you have: a fork says "Let me check." and sends main an ASK before it says it did not hear it; without a fork, say only that you did not hear it.';
-var MIN_WORDS = 3;
-var ENGLISH_GRAMMAR = new Set("the a an is are was were be do does did has have had will would can could should what when where who why how which it he she we they you i my your our his her their this that and or of to in on for with from about not".split(" "));
-var wordsOf = (text) => text.toLowerCase().match(new RegExp("\\p{L}+", "gu")) ?? [];
-var OTHER_LANGUAGE_WORDS = [
+// scripts/spoken-languages.mjs
+var ENGLISH_FUNCTION_WORDS = new Set("the and is are was were you your we our they it its this that what to of in on for with at from by be have has do does can will would not but so if or my me i".split(" "));
+var LATIN_LANGUAGE_WORDS = wordSets(
   "que qu\xE9 est\xE1 est\xE1n c\xF3mo muy m\xE1s hola gracias pero tambi\xE9n puedes puede quiero nosotros porque d\xF3nde cu\xE1ndo tengo tenemos hacer decirme reuni\xF3n semana sobre todos ahora ayer estamos tiene decir desde bueno primero nada algo eso esto",
   "que n\xE3o voc\xEA tamb\xE9m muito obrigado obrigada ol\xE1 isso est\xE1 mais uma n\xF3s estamos temos quero pode dizer reuni\xE3o semana sobre agora ontem",
   "que je nous vous avec cette bonjour bonsoir merci dans sont peux peut faire \xEAtre tr\xE8s aussi r\xE9union semaine tous pourquoi maintenant hier",
@@ -31098,21 +31093,37 @@ var OTHER_LANGUAGE_WORDS = [
   "jest si\u0119 \u017Ce czy jak dla mnie cze\u015B\u0107 dzi\u0119kuj\u0119 jestem mamy mo\u017Cesz jeste\u015B powiedzie\u0107 dzisiaj wczoraj prosz\u0119 tydzie\u0144",
   "bir i\xE7in \xE7ok de\u011Fil merhaba nas\u0131l te\u015Fekk\xFCrler hafta misin m\u0131s\u0131n \xF6nemli ge\xE7en bug\xFCn neden toplant\u0131",
   "untuk tidak dengan saya akan sudah bisa dari kami semua minggu lalu terima kasih apakah rapat kita",
-  "\u043F\u0440\u0438\u0432\u0456\u0442 \u0434\u044F\u043A\u0443\u044E \u0449\u043E \u0449\u043E\u0431 \u0447\u0438 \u044F\u043A\u0438\u0439 \u044F\u043A\u0456 \u043C\u043E\u0436\u0435\u0448 \u043C\u043E\u0436\u0435\u043C\u043E \u043C\u0435\u043D\u0456 \u0430\u043B\u0435 \u044F\u043A\u0449\u043E \u043F\u043E\u0442\u0440\u0456\u0431\u043D\u043E \u0440\u043E\u0437\u043F\u043E\u0432\u0456\u0441\u0442\u0438 \u0432\u0438\u0440\u0456\u0448\u0438\u043B\u0438 \u0442\u0438\u0436\u043D\u044F \u0441\u044C\u043E\u0433\u043E\u0434\u043D\u0456 \u0432\u0447\u043E\u0440\u0430 \u0437\u0430\u0440\u0430\u0437 \u0442\u0456\u043B\u044C\u043A\u0438 \u0449\u043E\u0434\u043E",
-  "\u0448\u0442\u043E \u0433\u044D\u0442\u0430 \u043A\u0430\u043B\u0456 \u043F\u0440\u044B\u0432\u0456\u0442\u0430\u043D\u043D\u0435 \u0434\u0437\u044F\u043A\u0443\u0439 \u0442\u0440\u044D\u0431\u0430 \u043C\u043E\u0436\u0430\u0448 \u0441\u0451\u043D\u043D\u044F \u044F\u043A\u0456\u044F \u0432\u0435\u043B\u044C\u043C\u0456 \u0437\u0440\u0430\u0431\u0456\u0446\u044C",
   "het een niet wij voor zijn hebben maar ook dank kunt naar goed jullie wat deze kunnen vergadering waarom vandaag"
-].map((words) => new Set(words.split(" ")));
-var NEITHER = "English: Harvest speaks only English and Russian, and this line is in neither";
-function neitherLanguage(text) {
-  const letters = text.match(new RegExp("\\p{L}", "gu")) ?? [];
-  if (letters.filter((letter) => !/[\p{Script=Latin}\p{Script=Cyrillic}]/u.test(letter)).length > letters.length / 2) return true;
+);
+var CYRILLIC_LANGUAGE_WORDS = wordSets(
+  "\u0434\u044F\u043A\u0443\u044E \u0449\u043E\u0431 \u0447\u0438 \u044F\u043A\u0438\u0439 \u044F\u043A\u0430 \u044F\u043A\u0435 \u044F\u043A\u0456 \u044F\u043A\u0449\u043E \u043F\u043E\u0442\u0440\u0456\u0431\u043D\u043E \u0440\u043E\u0437\u043F\u043E\u0432\u0456\u0441\u0442\u0438 \u0432\u0438\u0440\u0456\u0448\u0438\u043B\u0438 \u0442\u0438\u0436\u043D\u044F \u0442\u0438\u0436\u0434\u0435\u043D\u044C \u0437\u0430\u0440\u0430\u0437 \u0449\u043E\u0434\u043E \u0446\u0435\u0439 \u0446\u044F \u0446\u0456 \u0434\u0443\u0436\u0435 \u043D\u0435\u043C\u0430\u0454 \u0442\u0430\u043A\u043E\u0436 \u0430\u0431\u043E",
+  "\u043A\u0430\u043B\u0456 \u043F\u0440\u044B\u0432\u0456\u0442\u0430\u043D\u043D\u0435 \u0434\u0437\u044F\u043A\u0443\u0439 \u0442\u0440\u044D\u0431\u0430 \u044F\u043A\u0456\u044F \u0432\u0435\u043B\u044C\u043C\u0456 \u0437\u0440\u0430\u0431\u0456\u0446\u044C \u0442\u0430\u043A\u0441\u0430\u043C\u0430 \u043D\u044F\u043C\u0430"
+);
+function isUnsupportedLanguage(text) {
+  const letters = (text.match(new RegExp("\\p{L}", "gu")) ?? []).length;
+  if (!letters) return false;
+  const known = (text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu) ?? []).length;
+  if (known / letters < 0.5) return true;
   const words = text.toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
-  const english = words.filter((word) => ENGLISH_GRAMMAR.has(word)).length;
-  return OTHER_LANGUAGE_WORDS.some((distinctive) => {
+  const english = words.filter((word) => ENGLISH_FUNCTION_WORDS.has(word.replace(/['’].*$/, ""))).length;
+  const cyrillic = words.filter((word) => new RegExp("\\p{Script=Cyrillic}", "u").test(word)).length;
+  return (cyrillic >= words.length / 2 ? CYRILLIC_LANGUAGE_WORDS : LATIN_LANGUAGE_WORDS).some((distinctive) => {
     const hits = words.filter((word) => distinctive.has(word));
     return new Set(hits).size >= 3 && hits.length / words.length >= 0.2 && hits.length > 3 * english;
   });
 }
+function wordSets(...lists) {
+  return lists.map((words) => new Set(words.split(" ")));
+}
+
+// scripts/channel-events.mjs
+var FINAL_FIELDS = ["speaker", "text", "segment_id", "seq", "addressed", "overlaps_bot_speech"];
+var OLDER_LINES = "older_lines";
+var OLDER_LINES_HINT = 'No tool returns them, so do not read again. If the answer is not in what you have: a fork says "Let me check." and sends main an ASK before it says it did not hear it; without a fork, say only that you did not hear it.';
+var MIN_WORDS = 3;
+var ENGLISH_GRAMMAR = new Set("the a an is are was were be do does did has have had will would can could should what when where who why how which it he she we they you i my your our his her their this that and or of to in on for with from about not".split(" "));
+var wordsOf = (text) => text.toLowerCase().match(new RegExp("\\p{L}+", "gu")) ?? [];
+var NEITHER = "English: Harvest speaks only English and Russian, and this line is in neither";
 function noteNames(value, meetingNames2) {
   for (const [key, entry] of Object.entries(value ?? {})) {
     if ((key === "speaker" || key === "name") && typeof entry === "string") wordsOf(entry).forEach((word) => meetingNames2.add(word));
@@ -31121,14 +31132,15 @@ function noteNames(value, meetingNames2) {
 }
 function answerIn({ text }, meetingNames2) {
   if (typeof text !== "string") return {};
-  if (neitherLanguage(text)) return { answer_in: NEITHER };
-  const words = wordsOf(text).filter((word) => !meetingNames2.has(word));
+  const unnamed = text.replace(new RegExp("\\p{L}+", "gu"), (word) => meetingNames2.has(word.toLowerCase()) ? "" : word);
+  if (isUnsupportedLanguage(unnamed)) return { answer_in: NEITHER };
+  const words = wordsOf(unnamed);
   if (words.length < MIN_WORDS) return {};
   const cyrillic = words.filter((word) => new RegExp("\\p{Script=Cyrillic}", "u").test(word)).length;
   const latin = words.filter((word) => new RegExp("\\p{Script=Latin}", "u").test(word)).length;
   const english = words.some((word) => ENGLISH_GRAMMAR.has(word));
-  if (latin === words.length && english) return { answer_in: "the language of this line (Latin script, not Russian)" };
-  if (cyrillic > latin || cyrillic >= 2 && !english) return { answer_in: "the language of this line (Cyrillic script)" };
+  if (latin === words.length && english) return { answer_in: "English (Latin script, not Russian)" };
+  if (cyrillic > latin || cyrillic >= 2 && !english) return { answer_in: "Russian (Cyrillic script)" };
   return {};
 }
 function replyHints(line, meetingNames2, missedEarlier2) {
@@ -31493,7 +31505,7 @@ var core_tools_default = {
             ]
           },
           language: {
-            description: "Transcription language: en or ru, the only languages Harvest supports. Unset auto-detects per utterance. Any other code is ignored and comes back in unsupported_languages (async joins only).",
+            description: "Transcription language: en or ru. Harvest supports only English and Russian. Unset auto-detects per utterance. Any other code is ignored and comes back in unsupported_languages (async joins only).",
             type: "string",
             pattern: "^[a-z]{2}$"
           },

@@ -2,6 +2,8 @@
 // during such a turn waits for it. So the bridge drops events that never need a reply and keeps only the transcript
 // fields an agent acts on; the gateway's timing fields stay in its own logs and in replay_meeting_events.
 
+import { isUnsupportedLanguage } from './spoken-languages.mjs';
+
 const FINAL_FIELDS = ['speaker', 'text', 'segment_id', 'seq', 'addressed', 'overlaps_bot_speech'];
 
 /** A value of `missedEarlier`: the agent read all that get_recent_context returns, but the call has older lines. */
@@ -16,34 +18,7 @@ const ENGLISH_GRAMMAR = new Set(('the a an is are was were be do does did has ha
   + 'it he she we they you i my your our his her their this that and or of to in on for with from about not').split(' '));
 const wordsOf = (text) => text.toLowerCase().match(/\p{L}+/gu) ?? [];
 
-// Words that show a language Harvest does not speak. A copy of the gateway's list (harvest-bot, src/shared/config/SpokenLanguages.ts),
-// which decides what `speak` refuses: change both.
-const OTHER_LANGUAGE_WORDS = [
-  'que qué está están cómo muy más hola gracias pero también puedes puede quiero nosotros porque dónde cuándo tengo tenemos hacer decirme reunión semana sobre todos ahora ayer estamos tiene decir desde bueno primero nada algo eso esto',
-  'que não você também muito obrigado obrigada olá isso está mais uma nós estamos temos quero pode dizer reunião semana sobre agora ontem',
-  'que je nous vous avec cette bonjour bonsoir merci dans sont peux peut faire être très aussi réunion semaine tous pourquoi maintenant hier',
-  'ist nicht ich und wir für auf auch haben hast kannst können über aber danke warum heute gestern woche letzte sagen kurz bitte',
-  'sono grazie questo questa anche noi puoi cosa abbiamo sulla dirmi perché quando ieri oggi riunione settimana ciao',
-  'jest się że czy jak dla mnie cześć dziękuję jestem mamy możesz jesteś powiedzieć dzisiaj wczoraj proszę tydzień',
-  'bir için çok değil merhaba nasıl teşekkürler hafta misin mısın önemli geçen bugün neden toplantı',
-  'untuk tidak dengan saya akan sudah bisa dari kami semua minggu lalu terima kasih apakah rapat kita',
-  'привіт дякую що щоб чи який які можеш можемо мені але якщо потрібно розповісти вирішили тижня сьогодні вчора зараз тільки щодо',
-  'што гэта калі прывітанне дзякуй трэба можаш сёння якія вельмі зрабіць',
-  'het een niet wij voor zijn hebben maar ook dank kunt naar goed jullie wat deze kunnen vergadering waarom vandaag',
-].map((words) => new Set(words.split(' ')));
 const NEITHER = 'English: Harvest speaks only English and Russian, and this line is in neither';
-
-/** Whether a line is surely neither English nor Russian: mostly another script, or three words only another language has. */
-function neitherLanguage(text) {
-  const letters = text.match(/\p{L}/gu) ?? [];
-  if (letters.filter((letter) => !/[\p{Script=Latin}\p{Script=Cyrillic}]/u.test(letter)).length > letters.length / 2) return true;
-  const words = text.toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
-  const english = words.filter((word) => ENGLISH_GRAMMAR.has(word)).length;
-  return OTHER_LANGUAGE_WORDS.some((distinctive) => {
-    const hits = words.filter((word) => distinctive.has(word));
-    return new Set(hits).size >= 3 && hits.length / words.length >= 0.2 && hits.length > 3 * english;
-  });
-}
 
 /** Adds the words of every speaker and participant name in a parsed event or result to `meetingNames`. */
 export function noteNames(value, meetingNames) {
@@ -60,15 +35,16 @@ export function noteNames(value, meetingNames) {
  */
 function answerIn({ text }, meetingNames) {
   if (typeof text !== 'string') return {};
-  if (neitherLanguage(text)) return { answer_in: NEITHER };
-  const words = wordsOf(text).filter((word) => !meetingNames.has(word));
+  const unnamed = text.replace(/\p{L}+/gu, (word) => (meetingNames.has(word.toLowerCase()) ? '' : word));
+  if (isUnsupportedLanguage(unnamed)) return { answer_in: NEITHER };
+  const words = wordsOf(unnamed);
   if (words.length < MIN_WORDS) return {};
   const cyrillic = words.filter((word) => /\p{Script=Cyrillic}/u.test(word)).length;
   const latin = words.filter((word) => /\p{Script=Latin}/u.test(word)).length;
   const english = words.some((word) => ENGLISH_GRAMMAR.has(word));
-  if (latin === words.length && english) return { answer_in: 'the language of this line (Latin script, not Russian)' };
+  if (latin === words.length && english) return { answer_in: 'English (Latin script, not Russian)' };
   // Russian grammar around English terms ("Что с deployment pipeline status?") is Russian.
-  if (cyrillic > latin || (cyrillic >= 2 && !english)) return { answer_in: 'the language of this line (Cyrillic script)' };
+  if (cyrillic > latin || (cyrillic >= 2 && !english)) return { answer_in: 'Russian (Cyrillic script)' };
   return {};
 }
 

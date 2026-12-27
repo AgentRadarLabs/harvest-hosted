@@ -63,6 +63,11 @@ try {
   assert.ok(client.getInstructions().length <= 200, 'server instructions stay short');
   assert.match(client.getInstructions(), /English or Russian only/);
   assert.match(speak.description, /Harvest speaks only English and Russian/);
+  const { language, languages } = tools.find((tool) => tool.name === 'join_meeting').inputSchema.properties;
+  for (const { description } of [language, languages]) {
+    assert.match(description, /only English and Russian/);
+    assert.doesNotMatch(description, /\bfa\b/);
+  }
   assert.match(skill, /Harvest hears and speaks English and Russian only\./);
   assert.match(skill, /No other language is supported: if your user needs one, tell them first\./);
   await client.callTool({ name: 'turn_ended', arguments: {} });

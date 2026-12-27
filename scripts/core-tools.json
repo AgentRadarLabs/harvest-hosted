@@ -309,7 +309,7 @@
             ]
           },
           "language": {
-            "description": "Transcription language: en or ru, the only languages Harvest supports. Unset auto-detects per utterance. Any other code is ignored and comes back in unsupported_languages (async joins only).",
+            "description": "Transcription language: en or ru. Harvest supports only English and Russian. Unset auto-detects per utterance. Any other code is ignored and comes back in unsupported_languages (async joins only).",
             "type": "string",
             "pattern": "^[a-z]{2}$"
           },

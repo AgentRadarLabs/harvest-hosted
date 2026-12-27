@@ -3,6 +3,7 @@
 // What the bridge adds to a line the agent is to answer: missed_earlier while a part of the call is not in what the agent
 // has, and answer_in, which ignores the names of this meeting only. Real HTTP/SSE -> bundled stdio bridge, no model.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -129,12 +130,20 @@ try {
   await until(() => streams.length === 2, 'SSE stream of the new session');
   assert.equal(await missed(), true, 'the session was replaced');
 
-  // A third language is answered in English; what only looks like one is not.
-  for (const text of ['می‌توانی بگویی بودجه پروژه چقدر است؟', '¿Me puedes decir qué presupuesto tenemos para la reunión?', 'Чи можеш розповісти, що ми вирішили щодо бюджету?']) {
-    assert.match((await pushed(text)).answer_in, /^English: Harvest speaks only English and Russian/, text);
+  // A third language is answered in English; what only looks like one is not. The gateway is checked with the same lines.
+  const known = JSON.parse(readFileSync(resolve(import.meta.dirname, 'spoken-languages.json'), 'utf8'));
+  const NEITHER = /^English: Harvest speaks only English and Russian/;
+  for (const text of known.unsupported) assert.match((await pushed(text)).answer_in, NEITHER, text);
+  for (const text of known.supported_or_unsure) assert.doesNotMatch((await pushed(text)).answer_in ?? '', NEITHER, text);
+  // The hint names English or Russian, never "the language of this line": an unsure line may be in a third one.
+  for (const [text, hint] of [['Was ist das Budget für das Projekt?', 'English (Latin script, not Russian)'],
+    ['Який у нас бюджет на цей квартал?', 'Russian (Cyrillic script)'], ['Привіт, можеш сказать, что по бюджету?', 'Russian (Cyrillic script)'],
+    ['Как перевести «dónde está la reunión» на русский?', 'Russian (Cyrillic script)'],
+    ['Бюджет на пілот сорок две тисячі доларів, а запуск в марте.', 'Russian (Cyrillic script)'],
+    ['Did Oscar de la Renta sign the contract?', 'English (Latin script, not Russian)']]) {
+    assert.equal((await pushed(text)).answer_in, hint, text);
   }
-  assert.match((await pushed('Did Oscar de la Renta sign the contract?')).answer_in, /Latin/);
-  assert.match((await pushed('Бюджет на пілот сорок две тисячі доларів, а запуск в марте.')).answer_in, /Cyrillic/, 'Russian that speech recognition wrote with Ukrainian letters');
+  assert.equal((await pushed('王小明, да?', { speaker: '王小明' })).answer_in, undefined, 'a name says nothing about the language');
   assert.equal((await pushed('سلام، بودجه پروژه چقدر است؟', { stop_only: true })).answer_in, undefined, 'Harvest answered this line itself');
 
   // A new meeting: a body this process started has heard what the agent has, and the old names are gone.
