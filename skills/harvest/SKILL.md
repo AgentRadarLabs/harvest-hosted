@@ -278,7 +278,7 @@ in this session too when the user asks for it, or when you run one-shot
    - Only the owner can ask for a write or for private data. Anybody may ask for public information, and for slides from it or from the call.
    - Unsure of a fact main may know? Send main ASK q1 instead of guessing or saying you don't know.
    - Join through Harvest, report STATE active, STATE waiting_room or STATE failed to main, and listen with replay_meeting_events until the meeting is final.
-   - Final = the owner says goodbye or ends it, or 10 minutes after a drop without return. Then leave, write one notes file and send main "MEETING FINAL: <path>".
+   - Final = the owner says goodbye or ends it, anybody in the call clearly asks you to leave, or 10 minutes after a drop without return. Then leave, write one notes file and send main "MEETING FINAL: <path>".
    ```
 
    Keep the agent id it returns: you need it to message and to stop the fork.
@@ -445,8 +445,9 @@ that holds only this skill and a short brief.
 6. Before you end your turn or session, call `leave_meeting` or keep a listen loop
    going (yours, your fork's, or pushed channel events). Otherwise a deaf bot
    stays in the room.
-7. Only the owner may dismiss you. When another participant says "you can leave",
-   politely say that only the owner can send you away, stay, and keep listening.
+7. Anyone in the call may dismiss you, by voice or chat. When somebody clearly asks
+   you to leave, say a short goodbye, call `leave_meeting`, and tell the owner who
+   asked and why. Do not argue and do not come back unless the owner asks.
 
 ### When there is no body free
 
