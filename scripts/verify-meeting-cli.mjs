@@ -20,7 +20,7 @@ const quoted = (path) => `"${path}"`;
 /** One fake call. `speakAnswers` are returned by the next speaks; without one a speak completes. */
 let call;
 function newCall(overrides = {}) {
-  call = { events: [], calls: [], polls: [], state: 'active', ended: false, endedReason: 'no_session', botId: 'slot2', speakAnswers: [], outage: 0, leaveAnswers: [], ...overrides };
+  call = { events: [], calls: [], polls: [], state: 'active', ended: false, endedReason: 'no_session', botId: 'slot2', speakAnswers: [], outage: 0, noSession: 0, leaveAnswers: [], ...overrides };
 }
 const say = (text, extra = {}) => push('transcript_final', { text, speaker: 'Ann', addressed: true, segment_id: `s${call.events.length + 1}`, ...extra });
 const push = (event, payload) => { call.events.push({ event_id: call.events.length + 1, event, ts: Date.now(), payload }); };
@@ -40,6 +40,10 @@ const server = createServer(async (request, response) => {
   else if (call.forgotten) return answer(409, { status: 'failed', reason: 'slot_busy' });
   if (path === 'POST /v1/bots') return answer(call.refusal ? 402 : 201, call.refusal ?? { bot_id: call.botId, status: call.joined ?? 'accepted' });
   if (path === `GET /v1/bots/${call.botId}`) return answer(200, { state: call.state });
+  if (call.noSession && !call.outage && / \/v1\/(sessions|bots)\/slot2/.test(path) && call.state === 'active' && !path.startsWith('GET /v1/bots')) {
+    call.noSession -= 1;
+    return answer(409, { status: 'failed', reason: 'no_session', message: 'This client has no meeting body.' });
+  }
   if (path === 'DELETE /v1/bots/slot2') {
     const refused = call.leaveAnswers.shift();
     if (refused) return answer(refused, { status: 'failed', reason: 'refused_for_the_test' });
@@ -300,6 +304,44 @@ for await (const raw of createInterface({ input: process.stdin })) {
       assert.equal(await run.ended, 0, `${args[0]}: ${run.stderr}${run.stdout}`);
       assert.deepEqual(call.calls.at(-2), { path: 'POST /v1/bots', body: { meet_url: link } });
     }
+  },
+
+  async 'no_session after a 502 is not the end: the bot may still be there'() {
+    newCall();
+    const echo = await agent('echo4', `${READ}console.log(lines);`);
+    const run = harvest(['meet', link, '--agent', echo]);
+    await until('the first poll', () => call.polls.length);
+    call.outage = 1;
+    call.noSession = 5;
+    say('Still there?');
+    await until('the answer after it', () => did(speak).length === 1, 25_000);
+    call.ended = true;
+    assert.equal(await run.ended, 0, run.stderr);
+
+    // The 502 of one command is known to the next one, and a bot that stays unreachable is not reported as gone.
+    newCall();
+    assert.equal(await harvest(['join', link]).ended, 0);
+    call.outage = 1;
+    call.noSession = Infinity;
+    const events = harvest(['events', '--wait', '5']);
+    assert.equal(await events.ended, 1);
+    assert.ok(!events.stdout.includes('ended'), events.stdout);
+    assert.match(events.stderr, /may still be in the call/);
+    const leave = harvest(['leave']);
+    assert.equal(await leave.ended, 1);
+    assert.match(JSON.parse(leave.stdout).reason, /may still be in the call/);
+    call.noSession = 0;
+    const again = harvest(['leave']);
+    assert.equal(await again.ended, 0, `the saved meeting is kept: ${again.stderr}`);
+  },
+
+  async 'leave: one no_session does not forget the bot'() {
+    newCall({ noSession: 0 });
+    assert.equal(await harvest(['join', link]).ended, 0);
+    call.noSession = 1;
+    assert.equal(await harvest(['leave']).ended, 0);
+    assert.equal(did('DELETE /v1/bots/slot2').length, 2);
+    assert.ok(call.ended, 'the bot really left');
   },
 
   async 'the end of a call is the end for every command, whichever way the gateway says it'() {
