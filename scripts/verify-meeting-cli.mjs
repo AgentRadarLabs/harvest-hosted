@@ -360,6 +360,20 @@ for await (const raw of createInterface({ input: process.stdin })) {
     assert.equal(await run.ended, 0, run.stderr);
   },
 
+  async 'meet: a run that is stopped does not live on behind its shell'() {
+    newCall();
+    const path = join(temp, 'pid.txt');
+    const hang = await agent('hang', `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(path)}, String(process.pid));\nsetInterval(() => {}, 1000);`);
+    const run = harvest(['meet', link, '--agent', `${hang} && echo done`, '--timeout', '2']);
+    await until('the first poll', () => call.polls.length);
+    say('One?');
+    await until('the apology', () => did(speak).length === 1);
+    const pid = Number(await readFile(path, 'utf8'));
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    call.ended = true;
+    assert.equal(await run.ended, 0, run.stderr);
+  },
+
   async 'meet: leaving is tried again, a bot that stays behind is an error, and a closed terminal leaves too'() {
     const idle = await agent('idle', "console.log('LEAVE');");
     const meet = async () => {
