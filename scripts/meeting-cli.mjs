@@ -19,7 +19,7 @@ const HELP = `Put any command line agent into a Google Meet, Zoom or Microsoft T
   harvest pass                   no answer to the last line
   harvest leave                  leave the call
 
-  meet and join: --name NAME  --context TEXT  --language CODE (en, ru, ...)
+  meet and join: --name NAME  --context TEXT  --language CODE (en or ru)
   harvest register device-start --email ADDRESS, then: harvest register device-wait   get a key
 
   Agents: "codex exec --skip-git-repo-check -"   "claude -p"   "gemini"   "ollama run llama3.2"   "llm"`;
