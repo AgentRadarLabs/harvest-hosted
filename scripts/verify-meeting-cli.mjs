@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+
+// The `harvest` meeting commands against a fake gateway that behaves like the real events ring.
+
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { parseReply } from './agent-process.mjs';
+import { speakParts } from './meeting-api.mjs';
+
+const cli = resolve(import.meta.dirname, 'install.mjs');
+const temp = await mkdtemp(join(tmpdir(), 'harvest-meeting-cli-'));
+const token = `hvst_live_${'b'.repeat(43)}`;
+const quoted = (path) => `"${path}"`;
+
+/** One fake call. `speakAnswers` are returned by the next speaks; without one a speak completes. */
+let call;
+function newCall(overrides = {}) {
+  call = { events: [], calls: [], polls: [], state: 'active', ended: false, speakAnswers: [], outage: 0, ...overrides };
+}
+const say = (text, extra = {}) => push('transcript_final', { text, speaker: 'Ann', addressed: true, segment_id: `s${call.events.length + 1}`, ...extra });
+const push = (event, payload) => { call.events.push({ event_id: call.events.length + 1, event, ts: Date.now(), payload }); };
+const did = (path) => call.calls.filter((entry) => entry.path === path);
+
+const server = createServer(async (request, response) => {
+  let raw = '';
+  for await (const chunk of request) raw += chunk;
+  const url = new URL(request.url, 'http://test');
+  const body = raw ? JSON.parse(raw) : null;
+  const answer = (status, value) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)); };
+  assert.equal(request.headers.authorization, `Bearer ${token}`);
+  assert.match(request.headers['x-harvest-client'], /^harvest-cli\/\d+\.\d+\.\d+$/);
+  const path = `${request.method} ${url.pathname}`;
+  call.calls.push({ path, body });
+  if (path === 'POST /v1/bots') return answer(call.refusal ? 402 : 201, call.refusal ?? { bot_id: 'slot2', status: call.joined ?? 'accepted' });
+  if (path === 'GET /v1/bots/slot2') return answer(200, { state: call.state });
+  if (path === 'DELETE /v1/bots/slot2') { call.ended = true; return answer(200, { status: 'completed' }); }
+  if (path === 'GET /v1/sessions/slot2/events') {
+    if (call.outage) { call.outage -= 1; return answer(502, { error: 'upstream_unavailable' }); }
+    const after = Number(url.searchParams.get('after'));
+    const wait = Number(url.searchParams.get('wait') ?? 0);
+    call.polls.push({ after, wait });
+    if (wait) assert.equal(url.searchParams.get('wake'), 'addressed');
+    const until = Date.now() + wait * 1000;
+    const wakes = () => call.events.some((event) => event.event_id > after && event.payload.addressed !== false);
+    while (Date.now() < until && !wakes() && !call.ended && !request.destroyed) await delay(20);
+    if (call.ended) return answer(409, { status: 'failed', reason: 'no_active_session' });
+    const events = call.events.filter((event) => event.event_id > after);
+    return answer(200, { status: 'ok', events, next_event_id: events.at(-1)?.event_id ?? call.events.length, ...(call.expired ? { cursor_expired: true } : {}) });
+  }
+  if (path === 'POST /v1/sessions/slot2/speak') {
+    const scripted = call.speakAnswers.shift() ?? { status: 'completed' };
+    await delay(scripted.delay ?? 30);
+    return answer(scripted.status === 'rejected' ? 409 : 200, scripted);
+  }
+  if (/^POST \/v1\/sessions\/slot2\/(chat|pass)$/.test(path)) return answer(200, { status: 'completed' });
+  return answer(404, { error: 'unknown_action' });
+});
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const env = { ...process.env, HARVEST_TOKEN: token, HARVEST_CONFIG_PATH: join(temp, 'config.json'), HARVEST_API_URL: `http://127.0.0.1:${server.address().port}/v1` };
+
+function harvest(args, input = '', extraEnv = {}) {
+  const child = spawn(process.execPath, [cli, ...args], { env: { ...env, ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const run = { child, stdout: '', stderr: '' };
+  child.stdout.on('data', (text) => { run.stdout += text; });
+  child.stderr.on('data', (text) => { run.stderr += text; });
+  child.stdin.end(input);
+  run.ended = new Promise((done) => child.once('close', (code) => done(code)));
+  return run;
+}
+async function until(what, check, ms = 15_000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) assert.fail(`timed out: ${what}; calls: ${JSON.stringify(call.calls.slice(-8))}`);
+    await delay(20);
+  }
+}
+async function agent(name, source) {
+  const path = join(temp, `${name}.mjs`);
+  await writeFile(path, source);
+  return `${quoted(process.execPath)} ${quoted(path)}`;
+}
+const link = 'https://meet.google.com/abc-defg-hij';
+const speak = 'POST /v1/sessions/slot2/speak';
+const READ = "let prompt = ''; for await (const chunk of process.stdin) prompt += chunk;\nconst lines = /<lines>\\n([\\s\\S]*)\\n<\\/lines>/.exec(prompt)[1];\n";
+
+const tests = {
+  async 'a reply is split at sentence ends and never over the limit'() {
+    assert.deepEqual(speakParts('One. Two!'), ['One. Two!']);
+    assert.deepEqual(speakParts('Version 0.3.4 is out. Yes.', 22), ['Version 0.3.4 is out.', 'Yes.']);
+    const long = `${'word '.repeat(120)}end. ${'я'.repeat(600)}`;
+    const parts = speakParts(long);
+    assert.ok(parts.every((part) => part.length <= 270));
+    assert.equal(parts.join('').replaceAll(' ', ''), long.replaceAll(' ', ''));
+  },
+
+  async 'agent output: speech, chat, silence, leave'() {
+    assert.deepEqual(parseReply('\u001b[32mHi **Ann**.\u001b[0m\n- And `Bob`.\n'), { say: 'Hi Ann. And Bob.', chat: [], leave: false });
+    assert.deepEqual(parseReply('<think>PASS or not?\nHm.</think>\nPASS\n'), { say: '', chat: [], leave: false });
+    assert.deepEqual(parseReply('Sent.\nCHAT: https://a.example/x_y\nLEAVE'), { say: 'Sent.', chat: ['https://a.example/x_y'], leave: true });
+  },
+
+  async 'meet: one run per turn, only for lines meant for the agent, and the key stays out of the agent'() {
+    newCall();
+    const echo = await agent('echo', `${READ}if (process.env.HARVEST_TOKEN) console.log('LEAKED');\nif (/bye/.test(lines)) console.log('Bye.\\nLEAVE'); else if (/link/.test(lines)) console.log('CHAT: https://a.example'); else if (/hm/.test(lines)) console.log('PASS'); else console.log('You said ' + lines);`);
+    const run = harvest(['meet', link, '--agent', echo, '--name', 'Echo']);
+    await until('the first poll', () => call.polls.length);
+    say('Bob, look at this.', { addressed: false });
+    say('I am speaking', { is_self: true });
+    say('Hello & "calc" $(whoami) %PATH%');
+    await until('the answer', () => did(speak).length === 1);
+    assert.deepEqual(did(speak)[0].body, { text: 'You said Ann: Hello & "calc" $(whoami) %PATH%', reply_to_segment_id: 's3' });
+    push('chat_received', { text: 'send me the link', participant_id: 'p1' });
+    await until('the chat', () => did('POST /v1/sessions/slot2/chat').length === 1);
+    say('hm');
+    await until('the pass', () => did('POST /v1/sessions/slot2/pass').length === 1);
+    say('bye');
+    assert.equal(await run.ended, 0, run.stderr);
+    assert.equal(did(speak).at(-1).body.text, 'Bye.');
+    assert.equal(did('DELETE /v1/bots/slot2').length, 1);
+    assert.equal(did('POST /v1/bots')[0].body.bot_name, 'Echo');
+    assert.ok(!run.stderr.includes(token));
+  },
+
+  async 'meet: a newer line stops the run and one answer covers both; Harvest sees no wait while an answer is due'() {
+    newCall();
+    const slow = await agent('slow', `${READ}await new Promise((done) => setTimeout(done, 1500));\nconsole.log(lines.replaceAll('\\n', ' + '));`);
+    const run = harvest(['meet', link, '--agent', slow]);
+    await until('the first poll', () => call.polls.length);
+    say('What is the budget');
+    await delay(1200);
+    const waitsBefore = call.polls.filter((poll) => poll.wait && poll.after >= 1).length;
+    assert.equal(waitsBefore, 0);
+    say('for January?');
+    await until('the answer', () => did(speak).length === 1);
+    assert.equal(did(speak)[0].body.text, 'Ann: What is the budget + Ann: for January?');
+    say('Something else.');
+    await delay(800);
+    say('Stop.', { addressed: false, stop_only: true });
+    await delay(2500);
+    assert.equal(did(speak).length, 1, 'a stop cancels the answer');
+    run.child.kill('SIGINT');
+    await run.ended;
+  },
+
+  async 'meet: a superseded reply is answered together with the newer line, any other refused one is dropped'() {
+    newCall({ speakAnswers: [{ status: 'rejected', reason: 'superseded' }, { status: 'rejected', reason: 'floor_timeout' }] });
+    const echo = await agent('echo2', `${READ}console.log(lines.replaceAll('\\n', ' + '));`);
+    const run = harvest(['meet', link, '--agent', echo]);
+    await until('the first poll', () => call.polls.length);
+    say('One?');
+    await until('the refused reply', () => did(speak).length === 1);
+    await delay(300);
+    say('Two?');
+    await until('the joint answer', () => did(speak).length === 2);
+    assert.equal(did(speak)[1].body.text, 'Ann: One? + Ann: Two?');
+    await delay(300);
+    say('Three?');
+    await until('the third answer', () => did(speak).length === 3);
+    assert.equal(did(speak)[2].body.text, 'Ann: Three?');
+    call.ended = true;
+    assert.equal(await run.ended, 0, run.stderr);
+    assert.match(run.stderr, /the call ended/);
+  },
+
+  async 'meet: a long reply stops at the part that was cut off'() {
+    newCall({ speakAnswers: [{ status: 'completed' }, { status: 'rejected', reason: 'post_interrupt_cooldown', retry_after_ms: 60_000 }] });
+    const long = await agent('long', `${READ}console.log('A sentence that is long enough to matter here. '.repeat(20));`);
+    const run = harvest(['meet', link, '--agent', long]);
+    await until('the first poll', () => call.polls.length);
+    say('Explain.');
+    await until('two parts', () => did(speak).length === 2);
+    await delay(500);
+    assert.equal(did(speak).length, 2);
+    call.ended = true;
+    await run.ended;
+    assert.match(run.stderr, /You \(cut off\): A sentence/);
+  },
+
+  async 'meet: a failing and a hanging agent say so and stay in the call; an outage loses nothing'() {
+    newCall();
+    const bad = await agent('bad', `${READ}if (/hang/.test(lines)) setInterval(() => {}, 1000); else { console.error('no model'); process.exit(3); }`);
+    const run = harvest(['meet', link, '--agent', bad, '--timeout', '2']);
+    await until('the first poll', () => call.polls.length);
+    say('One?');
+    await until('the apology', () => did(speak).length === 1);
+    assert.match(did(speak)[0].body.text, /^Sorry/);
+    assert.match(run.stderr, /exited with 3: no model/);
+    call.outage = 2;
+    say('hang');
+    await until('the second apology', () => did(speak).length === 2);
+    assert.match(run.stderr, /did not answer in 2 s/);
+    call.ended = true;
+    assert.equal(await run.ended, 0);
+  },
+
+  async 'meet: lines from before the agent came back are context, not questions'() {
+    newCall({ joined: 'already_exists' });
+    say('An old question?');
+    const all = await agent('all', `${READ}console.log(lines + ' / ' + /old question/.test(prompt));`);
+    const run = harvest(['meet', link, '--agent', all]);
+    await until('the first wait', () => call.polls.some((poll) => poll.wait));
+    say('A new one?');
+    await until('the answer', () => did(speak).length === 1);
+    assert.equal(did(speak)[0].body.text, 'Ann: A new one? / true');
+    call.ended = true;
+    await run.ended;
+  },
+
+  async 'meet --jsonl: one process, events in, actions out, and a crash restarts it'() {
+    newCall();
+    const lines = await agent('jsonl', `import { createInterface } from 'node:readline';
+for await (const raw of createInterface({ input: process.stdin })) {
+  const event = JSON.parse(raw);
+  if (event.type === 'start') console.log(JSON.stringify({ type: 'chat', text: 'started ' + event.history.length }));
+  if (event.type === 'speech' && /crash/.test(event.text)) process.exit(1);
+  if (event.type === 'speech' && event.for_you) console.log(JSON.stringify({ type: 'say', text: 'Echo ' + event.text, reply_to: event.id }));
+  if (event.type === 'result' && event.of === 'say') console.log(JSON.stringify({ type: 'chat', text: event.status }));
+}`);
+    const run = harvest(['meet', link, '--agent', lines, '--jsonl']);
+    const chats = () => did('POST /v1/sessions/slot2/chat').map((entry) => entry.body.text);
+    await until('the start', () => chats().includes('started 0'));
+    say('hello');
+    await until('the result', () => chats().includes('heard'));
+    assert.deepEqual(did(speak)[0].body, { text: 'Echo hello', reply_to_segment_id: 's1' });
+    say('crash');
+    await until('the restart with the call so far', () => chats().some((text) => /^started [1-9]/.test(text)));
+    call.ended = true;
+    assert.equal(await run.ended, 0, run.stderr);
+  },
+
+  async 'separate commands: join, events, say, chat, pass, leave'() {
+    newCall();
+    assert.equal(await harvest(['join', link]).ended, 0);
+    say('Hi.');
+    push('participant_joined', { name: 'Bob', participant_id: 'p2' });
+    const first = harvest(['events', '--wait', '5'], '', { HARVEST_API_URL: undefined });
+    assert.equal(await first.ended, 0, first.stderr);
+    assert.deepEqual(first.stdout.trim().split('\n').map(JSON.parse), [
+      { type: 'speech', speaker: 'Ann', text: 'Hi.', for_you: true, id: 's1' }, { type: 'joined', name: 'Bob', participant: 'p2' }]);
+    const quiet = harvest(['events', '--wait', '1']);
+    await quiet.ended;
+    assert.equal(quiet.stdout, '', 'nothing is reported twice');
+    const spoken = harvest(['say', '-'], 'From stdin.\n');
+    assert.equal(await spoken.ended, 0);
+    assert.equal(did(speak)[0].body.text, 'From stdin.');
+    call.speakAnswers = [{ status: 'rejected', reason: 'floor_timeout' }];
+    const refused = harvest(['say', 'Hello', 'all']);
+    assert.equal(await refused.ended, 1);
+    assert.deepEqual(JSON.parse(refused.stdout), { status: 'not_heard', reason: 'floor_timeout', heard: '' });
+    assert.equal(await harvest(['chat', 'a link']).ended, 0);
+    assert.equal(await harvest(['pass']).ended, 0);
+    assert.equal(await harvest(['leave']).ended, 0);
+    const after = harvest(['say', 'x']);
+    assert.equal(await after.ended, 1);
+    assert.match(after.stderr, /No meeting/);
+  },
+
+  async 'refusals are one readable line'() {
+    newCall({ refusal: { status: 'failed', reason: 'trial_exhausted', message: 'Add a card: https://pay.example' } });
+    const refused = harvest(['meet', link, '--agent', 'x']);
+    assert.equal(await refused.ended, 1);
+    assert.match(refused.stderr, /^harvest: Could not join: Add a card: https:\/\/pay\.example\n$/);
+    for (const [args, message, extra] of [[['meet', link], /needs --agent/], [['nope'], /unknown command nope/], [['join', 'x'], /https:/],
+      [['join', link, '--color', 'x'], /unknown option --color/], [['join', link], /No Harvest key/, { HARVEST_TOKEN: '' }]]) {
+      const run = harvest(args, '', extra);
+      assert.equal(await run.ended, 1);
+      assert.match(run.stderr, message);
+    }
+  },
+};
+
+try {
+  for (const [name, test] of Object.entries(tests)) {
+    await test();
+    console.log(`PASS ${name}`);
+  }
+} finally {
+  server.closeAllConnections?.();
+  server.close();
+  await rm(temp, { recursive: true, force: true });
+}

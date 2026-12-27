@@ -65,11 +65,19 @@ const args = process.argv.slice(2);
 if (args[0] === 'claude') {
   const { runClaude } = await import('./launch-claude.mjs');
   runClaude(args.slice(1));
+} else if (args[0] === 'register') {
+  process.argv.splice(2, 1);
+  await import('./register.mjs');
+} else if (args[0] && !args[0].startsWith('-')) {
+  // `harvest meet`, `harvest say` ...: a call for an agent without MCP or push support.
+  const { runMeetingCommand } = await import('./meeting-cli.mjs');
+  await runMeetingCommand(args);
 } else {
 
 if (args.includes('--help') || args.includes('-h')) {
   console.log('Usage: node scripts/install.mjs --runtime <codex|claude-code|cursor|gemini|windsurf|copilot|junie|openclaw> [--upgrade]');
   console.log('       harvest-hosted claude [claude arguments]');
+  console.log('       harvest-hosted help    commands that put any other command line agent into a call');
   process.exit(0);
 }
 

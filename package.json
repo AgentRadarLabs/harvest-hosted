@@ -5,7 +5,8 @@
   "license": "UNLICENSED",
   "type": "module",
   "bin": {
-    "harvest-hosted": "scripts/install.mjs"
+    "harvest-hosted": "scripts/install.mjs",
+    "harvest": "scripts/install.mjs"
   },
   "exports": {
     "./api": "./scripts/api-client.mjs"
@@ -21,6 +22,10 @@
     "skills/harvest/claude-plugin/plugin.json",
     "scripts/channel-bridge.bundle.mjs",
     "scripts/api-client.mjs",
+    "scripts/agent-process.mjs",
+    "scripts/meeting-api.mjs",
+    "scripts/meeting-cli.mjs",
+    "scripts/meeting-loop.mjs",
     "scripts/install.mjs",
     "scripts/launch-claude.mjs",
     "scripts/mcp-headers.mjs",
@@ -29,7 +34,7 @@
   "scripts": {
     "build:bridge": "node scripts/build-channel-bridge.mjs",
     "prepack": "npm run build:bridge",
-    "test": "npm run build:bridge && node scripts/verify-public-tree.mjs && node scripts/verify-api-client.mjs && node scripts/verify-registration.mjs && node scripts/verify-bridge-reconnect.mjs && node scripts/verify-bridge-idle-reconnect.mjs && node scripts/verify-bridge-unanswered.mjs && node scripts/verify-bridge-turn-end.mjs && node scripts/verify-bridge-reply-hints.mjs && node scripts/verify-lean-tools.mjs && node scripts/verify-auto-update.mjs && node scripts/verify-release.mjs && node scripts/verify-bridge-credentials.mjs && node scripts/verify-channel-delivery.mjs && node scripts/verify-claude-install.mjs && node scripts/verify-codex-install.mjs && node scripts/verify-claude-launcher.mjs && node scripts/verify-fork-kit.mjs"
+    "test": "npm run build:bridge && node scripts/verify-public-tree.mjs && node scripts/verify-api-client.mjs && node scripts/verify-registration.mjs && node scripts/verify-bridge-reconnect.mjs && node scripts/verify-bridge-idle-reconnect.mjs && node scripts/verify-bridge-unanswered.mjs && node scripts/verify-bridge-turn-end.mjs && node scripts/verify-bridge-reply-hints.mjs && node scripts/verify-lean-tools.mjs && node scripts/verify-auto-update.mjs && node scripts/verify-release.mjs && node scripts/verify-bridge-credentials.mjs && node scripts/verify-channel-delivery.mjs && node scripts/verify-claude-install.mjs && node scripts/verify-codex-install.mjs && node scripts/verify-claude-launcher.mjs && node scripts/verify-fork-kit.mjs && node scripts/verify-meeting-cli.mjs"
   },
   "engines": {
     "node": ">=18"

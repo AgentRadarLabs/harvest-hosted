@@ -157,7 +157,7 @@ const expectedPackedFiles = [
   'plugin.json', 'mcp.json', 'skills/harvest/SKILL.md',
   'skills/harvest/fork/fork-brief.md', 'skills/harvest/claude-plugin/plugin.json',
   'scripts/channel-bridge.bundle.mjs', 'scripts/mcp-headers.mjs',
-  'scripts/api-client.mjs',
+  'scripts/api-client.mjs', 'scripts/agent-process.mjs', 'scripts/meeting-api.mjs', 'scripts/meeting-cli.mjs', 'scripts/meeting-loop.mjs',
   'scripts/register.mjs',
 ].sort();
 if (packedFiles.some((file) => file === 'evidence' || file.startsWith('evidence/'))) {

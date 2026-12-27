@@ -30,6 +30,43 @@ If upgrading an unmodified earlier release (0.2.5 or newer), append `--upgrade`.
 The installer checks published-file hashes, backs up the old skill, and refuses
 unknown or edited files. Restart your runtime to load the new bridge.
 
+## Any other command line agent
+
+An agent without MCP, or one that cannot wait for events, joins through the
+`harvest` command. It needs Node.js 18 or newer; nothing else is installed.
+
+```sh
+npm install -g https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz
+harvest register device-start --email you@example.com   # then click Approve in the email
+harvest register device-wait
+harvest meet https://meet.google.com/abc-defg-hij --agent "codex exec --skip-git-repo-check -"
+```
+
+`harvest meet` starts the command for every turn meant for the agent, with the
+call so far on its stdin, and speaks what it prints. A line `CHAT: ...` goes to
+the meeting chat, `PASS` says nothing, and `LEAVE` ends the call. Other commands
+that work this way: `claude -p`, `gemini`, `ollama run <model>`, `llm`. One that
+takes the prompt only as an argument, on macOS and Linux:
+`--agent 'my-agent --prompt "$(cat)"'`.
+
+- When somebody goes on talking, the running command is stopped and one new run
+  answers both lines. "Stop" cancels it. `--timeout` (90 seconds) ends a run that
+  hangs, and the agent says that it has no answer.
+- An outage of up to 5 minutes loses nothing: the call goes on where it was.
+- Each turn is a new run without memory of its own; the last 40 lines of the call
+  are in the prompt, and `--context "..."` adds what the agent should know.
+- Give the command only the rights it needs in a call: everybody in the room can
+  talk to it. The Harvest key is not in its environment.
+
+`--jsonl` starts the command once instead. It reads one JSON object per line
+(`start`, `speech`, `chat`, `joined`, `left`, `command`, `result`; answer those
+with `for_you: true`) and prints `{"type":"say","text":"..."}`,
+`{"type":"chat","text":"..."}`, `{"type":"pass"}` or `{"type":"leave"}`.
+
+An agent that runs shell commands can hold the call itself with `harvest join`,
+`harvest events --wait 50`, `harvest say`, `harvest chat`, `harvest pass` and
+`harvest leave`. See `harvest help`.
+
 ## Developer API
 
 For a product integration, first get written permission from Harvest AI under
