@@ -42,10 +42,10 @@ export class MeetingLoop {
 
   /** Runs until the call ends or the agent leaves; returns why. */
   async follow(alreadyIn) {
-    // Joined earlier by another run: what was said before is context, not a question to answer now.
-    if (alreadyIn) for (const event of (await this.api.events()).events) this.remember(event);
-    if (this.jsonl) this.startAgent();
     try {
+      // Joined earlier by another run: what was said before is context, not a question to answer now.
+      if (alreadyIn) for (const event of (await this.api.events(0, this.stopWaiting.signal)).events) this.remember(event);
+      if (this.jsonl) this.startAgent();
       while (!this.done) {
         const due = this.dueSince && Date.now() - this.dueSince < WORKING_QUIETLY_MS;
         const page = await this.api.events(due ? 0 : WAIT_S, this.stopWaiting.signal);

@@ -1,7 +1,7 @@
 // The Harvest meeting API as the CLI uses it: plain HTTPS requests, so it needs no MCP client and no push channel.
 // The gateway keeps one session per key, so separate processes (`harvest say`, `harvest events`) drive the same call.
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,8 +15,8 @@ const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 20_000;
 const GIVE_UP_MS = 5 * 60_000;
 // A gateway restart can answer no_active_session for a moment while it takes the running bodies back.
-// no_session: the call is over and its slot is free again. After a 5xx it can also mean that Harvest lost track of a bot
-// that is still in the room, so then it is not taken for the end.
+// no_session: the call is over and its slot is free again. After a 5xx, no answer, or with session_replaced it can also mean
+// that Harvest lost track of a bot that is still in the room, so then it is not taken for the end.
 const ENDED = new Set(['no_active_session', 'no_session']);
 const ENDED_ANSWERS = 3;
 const LOST_AFTER_MS = 30_000;
@@ -28,6 +28,8 @@ const LEAVE_GIVE_UP_MS = 60_000;
 // The gateway refuses a speak over 280 characters.
 const MAX_SPEAK_CHARS = 270;
 const MAX_RETRY_AFTER_MS = 5_000;
+const RENAME_TRIES = 5;
+const RENAME_RETRY_MS = 20;
 const NOT_HEARD = new Set(['failed', 'rejected']);
 
 const statePath = () => resolve(dirname(configPath()), 'meeting.json');
@@ -40,7 +42,7 @@ export class MeetingApi {
     this.api = httpsOnly(api);
     this.token = readToken();
     this.client = `harvest-cli/${version}`;
-    this.meeting = meeting; // { session_id, url, after, unsure: the last answer was a 5xx, ended, lost }
+    this.meeting = meeting; // { session_id, url, started, after, unsure: see watched(), ended, lost }
   }
 
   /** The meeting an earlier `join` or `meet` saved for this user. */
@@ -50,9 +52,24 @@ export class MeetingApi {
     return new MeetingApi({ ...options, api: options.api ?? meeting.api, meeting });
   }
 
+  /** The saved meeting, while it is still this one: another command may have left it or joined the next one. */
+  stored() {
+    try {
+      const saved = JSON.parse(readFileSync(statePath(), 'utf8'));
+      return saved.started === this.meeting.started ? saved : undefined;
+    } catch { return undefined; }
+  }
+
+  /** Changes these fields only: another command may have moved the others meanwhile. */
+  update(fields) {
+    Object.assign(this.meeting, fields);
+    const saved = this.stored();
+    if (saved) writeState({ ...saved, ...fields });
+  }
+
+  /** The events up to here were handed on. */
   save() {
-    mkdirSync(dirname(statePath()), { recursive: true, mode: 0o700 });
-    writeFileSync(statePath(), `${JSON.stringify({ ...this.meeting, api: this.api })}\n`, { mode: 0o600 });
+    this.update({ after: this.meeting.after });
   }
 
   /** { ok, status, body }. A network failure is status 0. */
@@ -79,34 +96,39 @@ export class MeetingApi {
    * answers slot_busy; joining the same link takes the running bot back, it does not send a second one.
    */
   async callRequest(method, path, body, signal) {
-    const ask = async () => {
-      const got = await this.request(method, path(), body, signal);
-      if (got.ok || got.status >= 500) this.setUnsure(!got.ok);
-      return got;
-    };
-    const answer = await ask();
+    const answer = await this.watched(method, path(), body, signal);
     if (answer.body.reason !== 'slot_busy') return answer;
-    const back = await this.request('POST', '/bots', { meet_url: this.meeting.url }, signal);
+    const back = await this.watched('POST', '/bots', { meet_url: this.meeting.url }, signal);
+    if (isPassing(back)) return back;
     if (!back.ok || !back.body.bot_id) return answer;
-    this.meeting.session_id = back.body.bot_id; // a join that waited in the queue had a queue id until now
-    return ask();
+    // A join that waited in the queue had a queue id until now.
+    if (back.body.bot_id !== this.meeting.session_id) this.update({ session_id: back.body.bot_id });
+    return this.watched(method, path(), body, signal);
   }
 
-  /** Kept for the next command too. Only this field: another process may have moved the cursor meanwhile. */
-  setUnsure(unsure) {
-    if (Boolean(this.meeting.unsure) === unsure) return;
-    this.meeting.unsure = unsure;
-    try {
-      const saved = JSON.parse(readFileSync(statePath(), 'utf8'));
-      if (saved.session_id === this.meeting.session_id) writeFileSync(statePath(), `${JSON.stringify({ ...saved, unsure })}\n`, { mode: 0o600 });
-    } catch { /* no saved meeting */ }
+  /**
+   * A request that keeps `unsure`: when Harvest last may have lost track of the bot. Only a success that was asked for
+   * after that shows that the bot is still known.
+   */
+  async watched(method, path, body, signal) {
+    const asked = Date.now();
+    const answer = await this.request(method, path, body, signal);
+    if (answer.status === 0 || answer.status >= 500 || answer.body.session_replaced === true) this.update({ unsure: Date.now() });
+    else if (answer.ok && this.unsure() && asked > this.unsure()) this.update({ unsure: 0 });
+    return answer;
   }
 
-  /** Counts an answer that says there is no call: 'ended', 'lost' (after a 5xx, for half a minute), or undefined: ask again. */
-  overAfter(seen, { reason }) {
+  /** Another command of the same call may have seen it. */
+  unsure() {
+    return Math.max(this.meeting.unsure ?? 0, this.stored()?.unsure ?? 0);
+  }
+
+  /** Counts an answer that says there is no call: 'ended', 'lost' (while unsure, for half a minute), or undefined: ask again. */
+  overAfter(seen, { reason, retry_after_s: joining }) {
     seen.count = (seen.count ?? 0) + 1;
     seen.since ??= Date.now();
-    if (reason === 'no_session' && this.meeting.unsure) return Date.now() - seen.since >= LOST_AFTER_MS ? 'lost' : undefined;
+    // With retry_after_s the bot of this key is still joining, on another connection.
+    if (reason === 'no_session' && (joining || this.unsure())) return Date.now() - seen.since >= LOST_AFTER_MS ? 'lost' : undefined;
     return seen.count >= ENDED_ANSWERS ? 'ended' : undefined;
   }
 
@@ -120,17 +142,24 @@ export class MeetingApi {
       ...(context ? { context } : {}), ...(language ? { language } : {}) });
     const id = created.body.bot_id;
     if (!created.ok || !id) throw new HarvestError(`Could not join: ${explain(created)}`);
-    this.meeting = { session_id: id, url, after: 0 };
-    this.save();
     const started = Date.now();
+    this.meeting = { session_id: id, url, started, after: 0 };
+    writeState({ ...this.meeting, api: this.api });
+    let gone = {};
     for (let last = ''; ;) {
       if (signal?.aborted) throw signal.reason;
       if (Date.now() - started > JOIN_MAX_MS) throw new HarvestError(`Could not join: still ${last || 'no answer'} after 20 minutes`);
-      const answer = await this.request('GET', `/bots/${id}`);
+      const answer = await this.callRequest('GET', () => `/bots/${this.meeting.session_id}`, undefined, signal);
       const state = answer.body.state ?? '';
       if (state && state !== last) onState(state);
       if (state === 'active') return created.body.status === 'already_exists';
       if (JOIN_FAILED.has(state)) throw new HarvestError(`Could not join: ${state}${answer.body.reason ? ` (${answer.body.reason})` : ''}`);
+      // slot_busy here: the bot is still joining, and only a running one can be taken back. Ask on.
+      if (ENDED.has(answer.body.reason)) {
+        const over = answer.body.retry_after_s ? undefined : this.overAfter(gone, answer.body);
+        if (over === 'lost') { this.meeting.lost = true; throw new HarvestError(LOST); }
+        if (over) { this.update({ ended: true }); throw new HarvestError('Could not join: the call ended'); }
+      } else if (answer.ok) gone = {};
       last = state || last;
       await delay(JOIN_POLL_MS);
     }
@@ -163,11 +192,11 @@ export class MeetingApi {
       if (ENDED.has(answer.body.reason)) {
         const over = this.overAfter(gone, answer.body);
         if (over === 'lost') { this.meeting.lost = true; throw new HarvestError(LOST); }
-        if (over) { this.meeting.ended = true; return { events: [], missed: false, ended: true }; }
+        if (over) { this.update({ ended: true }); return { events: [], missed: false, ended: true }; }
         await delay(ENDED_RETRY_MS, undefined, { signal });
         continue;
       }
-      if (![0, 429].includes(answer.status) && answer.status < 500) throw new HarvestError(`Lost the meeting: ${explain(answer)}`);
+      if (!isPassing(answer)) throw new HarvestError(`Lost the meeting: ${explain(answer)}`);
       if (Date.now() - started > GIVE_UP_MS) throw new HarvestError(`Harvest did not answer for 5 minutes: ${explain(answer)}`);
       await delay(answer.retryAfter * 1000 || Math.min(RETRY_BASE_MS * 2 ** failures, RETRY_MAX_MS), undefined, { signal });
       failures += 1;
@@ -224,12 +253,11 @@ export class MeetingApi {
         await delay(ENDED_RETRY_MS);
         continue;
       }
-      const passing = [0, 429].includes(answer.status) || answer.status >= 500;
       const wait = answer.retryAfter * 1000 || Math.min(RETRY_BASE_MS * 2 ** failures, RETRY_MAX_MS);
-      if (!passing || Date.now() - started + wait > LEAVE_GIVE_UP_MS) return { status: 'failed', reason: explain(answer) };
+      if (!isPassing(answer) || Date.now() - started + wait > LEAVE_GIVE_UP_MS) return { status: 'failed', reason: explain(answer) };
       await delay(wait);
     }
-    rmSync(statePath(), { force: true });
+    if (this.stored()) rmSync(statePath(), { force: true });
     return { status: 'left' };
   }
 }
@@ -265,6 +293,26 @@ export function speakParts(text, max = MAX_SPEAK_CHARS) {
   }
   if (current.trim()) parts.push(current.trim());
   return parts;
+}
+
+/** No answer, too many requests or an outage: the same request can work later. */
+function isPassing({ status }) {
+  return status === 0 || status === 429 || status >= 500;
+}
+
+/** Whole or not at all: a command that reads it meanwhile must not find half a file. */
+function writeState(state) {
+  const path = statePath();
+  const temp = `${path}.${process.pid}.tmp`;
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(temp, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+  for (let tries = 1; ; tries += 1) {
+    try { renameSync(temp, path); return; } catch (error) {
+      // Windows refuses it while another process has the file open.
+      if (tries === RENAME_TRIES || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) { rmSync(temp, { force: true }); throw error; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_RETRY_MS);
+    }
+  }
 }
 
 function explain({ status, body }) {

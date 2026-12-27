@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -20,7 +20,7 @@ const quoted = (path) => `"${path}"`;
 /** One fake call. `speakAnswers` are returned by the next speaks; without one a speak completes. */
 let call;
 function newCall(overrides = {}) {
-  call = { events: [], calls: [], polls: [], state: 'active', ended: false, endedReason: 'no_session', botId: 'slot2', speakAnswers: [], outage: 0, noSession: 0, leaveAnswers: [], ...overrides };
+  call = { events: [], calls: [], polls: [], state: 'active', ended: false, endedReason: 'no_session', botId: 'slot2', speakAnswers: [], outage: 0, noSession: 0, leaveAnswers: [], pollAnswers: [], rejoinAnswers: [], ...overrides };
 }
 const say = (text, extra = {}) => push('transcript_final', { text, speaker: 'Ann', addressed: true, segment_id: `s${call.events.length + 1}`, ...extra });
 const push = (event, payload) => { call.events.push({ event_id: call.events.length + 1, event, ts: Date.now(), payload }); };
@@ -36,13 +36,18 @@ const server = createServer(async (request, response) => {
   assert.match(request.headers['x-harvest-client'], /^harvest-cli\/\d+\.\d+\.\d+$/);
   const path = `${request.method} ${url.pathname}`;
   call.calls.push({ path, body });
+  // An HTTP status, a refusal's fields, or 0: the connection breaks.
+  const scripted = (next) => next === 0 ? response.destroy() : typeof next === 'number' ? answer(next, { error: 'upstream_unavailable' })
+    : answer(409, { status: 'failed', ...next });
+  if (path === 'POST /v1/bots' && did(path).length > 1 && call.rejoinAnswers.length) return scripted(call.rejoinAnswers.shift());
+  if (path === 'GET /v1/bots/slot2' && call.pollAnswers.length) return scripted(call.pollAnswers.shift());
   if (path === 'POST /v1/bots') call.forgotten = false;
   else if (call.forgotten) return answer(409, { status: 'failed', reason: 'slot_busy' });
   if (path === 'POST /v1/bots') return answer(call.refusal ? 402 : 201, call.refusal ?? { bot_id: call.botId, status: call.joined ?? 'accepted' });
   if (path === `GET /v1/bots/${call.botId}`) return answer(200, { state: call.state });
-  if (call.noSession && !call.outage && / \/v1\/(sessions|bots)\/slot2/.test(path) && call.state === 'active' && !path.startsWith('GET /v1/bots')) {
+  if (call.noSession && !call.outage && !call.drops && / \/v1\/(sessions|bots)\/slot2/.test(path) && call.state === 'active' && !path.startsWith('GET /v1/bots')) {
     call.noSession -= 1;
-    return answer(409, { status: 'failed', reason: 'no_session', message: 'This client has no meeting body.' });
+    return answer(409, { status: 'failed', reason: 'no_session', message: 'This client has no meeting body.', ...(call.replaced ? { session_replaced: true } : {}) });
   }
   if (path === 'DELETE /v1/bots/slot2') {
     const refused = call.leaveAnswers.shift();
@@ -50,6 +55,8 @@ const server = createServer(async (request, response) => {
     if (call.ended) return answer(409, { status: 'failed', reason: call.endedReason });
     call.ended = true; return answer(200, { status: 'completed' }); }
   if (path === 'GET /v1/sessions/slot2/events') {
+    if (call.drops) { call.drops -= 1; return response.destroy(); }
+    while (call.hangs && !response.destroyed) await delay(20);
     if (call.outage) { call.outage -= 1; return answer(502, { error: 'upstream_unavailable' }); }
     assert.match(url.search, /^\?after_event_id=\d+(&wait=\d+&wake=addressed)?$/);
     const after = Number(url.searchParams.get('after_event_id'));
@@ -66,7 +73,7 @@ const server = createServer(async (request, response) => {
   if (path === 'POST /v1/sessions/slot2/speak') {
     const scripted = call.speakAnswers.shift() ?? { status: 'completed' };
     await delay(scripted.delay ?? 30);
-    return answer(scripted.status === 'rejected' ? 409 : 200, scripted);
+    return answer(scripted.http ?? (scripted.status === 'rejected' ? 409 : 200), scripted);
   }
   if (/^POST \/v1\/sessions\/slot2\/(chat|pass)$/.test(path)) return answer(200, { status: 'completed' });
   return answer(404, { error: 'unknown_action' });
@@ -333,6 +340,98 @@ for await (const raw of createInterface({ input: process.stdin })) {
     call.noSession = 0;
     const again = harvest(['leave']);
     assert.equal(await again.ended, 0, `the saved meeting is kept: ${again.stderr}`);
+  },
+
+  async 'no_session from a replaced session, or after no answer at all, is not the end'() {
+    for (const lost of [{ replaced: true }, { drops: 1 }]) {
+      newCall();
+      assert.equal(await harvest(['join', link]).ended, 0);
+      Object.assign(call, lost, { noSession: 4 });
+      const events = harvest(['events', '--wait', '1']);
+      assert.equal(await events.ended, 0, events.stderr);
+      assert.equal(events.stdout, '', JSON.stringify(lost));
+      assert.equal(call.noSession, 0);
+    }
+    call.replaced = true;
+    call.noSession = Infinity;
+    const leave = harvest(['leave']);
+    assert.equal(await leave.ended, 1);
+    assert.match(JSON.parse(leave.stdout).reason, /may still be in the call/);
+    call.noSession = 0;
+    assert.equal(await harvest(['leave']).ended, 0, 'the saved meeting is kept');
+    assert.ok(call.ended, 'the bot really left');
+  },
+
+  async 'a success that was asked for before the last 5xx does not make the call sure again'() {
+    newCall({ speakAnswers: [{ http: 502, error: 'upstream_unavailable' }] });
+    assert.equal(await harvest(['join', link]).ended, 0);
+    const held = harvest(['events', '--wait', '4']);
+    await until('the wait', () => call.polls.length);
+    assert.equal(await harvest(['say', 'Hi.']).ended, 1);
+    assert.equal(call.polls.length, 1, 'the wait was still open');
+    assert.equal(await held.ended, 0, held.stderr);
+    call.noSession = 4;
+    assert.equal(await harvest(['leave']).ended, 0);
+    assert.ok(call.ended, 'the bot really left');
+  },
+
+  async 'taking the call back is tried again after no answer, 429 and 5xx'() {
+    newCall();
+    assert.equal(await harvest(['join', link]).ended, 0);
+    for (const [args, rejoinAnswers] of [[['events', '--wait', '0'], [0, 429, 502]], [['leave'], [502]]]) {
+      Object.assign(call, { forgotten: true, rejoinAnswers });
+      const run = harvest(args);
+      assert.equal(await run.ended, 0, `${args[0]}: ${run.stderr}${run.stdout}`);
+      assert.equal(call.rejoinAnswers.length, 0);
+    }
+    assert.ok(call.ended, 'the bot really left');
+  },
+
+  async 'join: a restart of the API while the bot joins is waited out, and a lost bot is not a silent wait'() {
+    const busy = { reason: 'slot_busy', retry_after_s: 100 };
+    const joining = { reason: 'no_session', retry_after_s: 100 };
+    newCall({ pollAnswers: [busy, ...Array(12).fill(joining), busy], rejoinAnswers: [busy] });
+    const back = harvest(['join', link]);
+    assert.equal(await back.ended, 0, back.stderr);
+    assert.equal(did('POST /v1/bots').length, 3, 'refused while the bot joins, then taken back');
+    newCall({ pollAnswers: Array(9).fill({ reason: 'no_session' }) });
+    const over = harvest(['join', link]);
+    assert.equal(await over.ended, 1);
+    assert.match(over.stderr, /the call ended/);
+    assert.equal(did('GET /v1/bots/slot2').length, 3);
+    newCall({ pollAnswers: Array(30).fill({ reason: 'no_session', session_replaced: true }) });
+    const lost = harvest(['join', link]);
+    assert.equal(await lost.ended, 1);
+    assert.match(lost.stderr, /may still be in the call/);
+  },
+
+  async 'a command of an earlier call does not touch the saved state of the next one'() {
+    newCall();
+    assert.equal(await harvest(['join', link]).ended, 0);
+    for (let i = 0; i < 5; i += 1) say(`Line ${i}.`, { addressed: false });
+    const old = harvest(['events', '--wait', '3']);
+    await until('the wait', () => call.polls.length);
+    const file = join(temp, 'meeting.json');
+    const first = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(await harvest(['join', link]).ended, 0);
+    const next = await readFile(file, 'utf8');
+    assert.notEqual(JSON.parse(next).started, first.started);
+    await old.ended;
+    assert.equal(old.stdout.trim().split('\n').length, 5);
+    assert.equal(await readFile(file, 'utf8'), next);
+    assert.deepEqual((await readdir(temp)).filter((name) => name.endsWith('.tmp')), []);
+  },
+
+  async 'meet: a stop does not wait for the lines from before the agent came back'() {
+    if (process.platform === 'win32') return; // no signals to another process there
+    newCall({ joined: 'already_exists', hangs: true });
+    const run = harvest(['meet', link, '--agent', 'cat']);
+    await until('the first read', () => did('GET /v1/sessions/slot2/events').length);
+    run.child.kill('SIGTERM');
+    const left = await Promise.race([run.ended, delay(8_000, 'still waiting', { ref: false })]);
+    call.hangs = false;
+    assert.equal(left, 0, run.stderr);
+    assert.equal(did('DELETE /v1/bots/slot2').length, 1);
   },
 
   async 'leave: one no_session does not forget the bot'() {
