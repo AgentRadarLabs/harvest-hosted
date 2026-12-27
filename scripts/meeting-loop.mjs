@@ -10,6 +10,9 @@ const BUSY_POLL_MS = 700;
 const WORKING_QUIETLY_MS = 20_000;
 // People go on after a short pause; one run for both halves.
 const SETTLE_MS = 400;
+// Harvest refused a reply because somebody went on: time for that line to arrive, and how often to answer again.
+const SUPERSEDED_SETTLE_MS = 1200;
+const MAX_SUPERSEDED = 3;
 const HISTORY_LINES = 40;
 const MAX_CRASHES = 3;
 const FAILED_LINE = 'Sorry, I could not get an answer for that.';
@@ -30,6 +33,7 @@ export class MeetingLoop {
     this.run = null;        // the one-run agent at work: { lines, abort, speaking }
     this.settle = null;
     this.dueSince = 0;      // an answer is due since then
+    this.superseded = 0;    // refused replies in a row to the lines now pending
     this.crashes = 0;
     this.done = false;
     this.stopWaiting = new AbortController();
@@ -81,6 +85,7 @@ export class MeetingLoop {
       this.dueSince = 0;
       if (!this.jsonl) this.cancelRun();
       this.pending = [];
+      this.superseded = 0;
     }
     if (!event.for_you) return;
     this.dueSince = Date.now();
@@ -100,13 +105,15 @@ export class MeetingLoop {
     return run.lines;
   }
 
-  answerSoon() {
+  answerSoon(ms = SETTLE_MS) {
     clearTimeout(this.settle);
-    this.settle = setTimeout(() => { this.answer().catch((error) => this.finish('failed', error)); }, SETTLE_MS);
+    this.settle = setTimeout(() => { this.answer().catch((error) => this.finish('failed', error)); }, ms);
   }
 
   async answer() {
-    const run = { lines: this.pending, abort: new AbortController(), speaking: false };
+    // After a refusal the answer belongs to the newest line of the room: tied to the old one it would be refused again.
+    const replyTo = this.superseded ? this.lastSpeechId : this.pending.findLast((line) => line.id)?.id;
+    const run = { lines: this.pending, replyTo, abort: new AbortController(), speaking: false };
     this.pending = [];
     this.run = run;
     let reply;
@@ -119,19 +126,22 @@ export class MeetingLoop {
     }
     if (this.done || run.abort.signal.aborted) return; // it finished just as the newer line came
     run.speaking = true;
-    const result = await this.deliver(reply, run.lines);
+    const result = await this.deliver(reply, run.replyTo);
     this.run = null;
     if (reply.leave) { this.finish('the agent left'); return; }
-    if (this.pending.length) this.answerSoon();
-    else this.dueSince = 0;
-    // Superseded: the asker went on, so the run for that line, which may still be coming, answers both.
+    // Superseded: somebody went on, so one new answer covers these lines and the newer one. The newer line is often
+    // not marked for the agent ("... two plus" / "five?"), so do not wait for one that is.
     // Any other refused reply is dropped: nobody heard it, and the room has moved on.
-    if (result?.status === 'not_heard' && result.reason === 'superseded') this.pending.unshift(...run.lines);
+    const again = result?.status === 'not_heard' && result.reason === 'superseded' && (this.superseded += 1) < MAX_SUPERSEDED;
+    if (again) this.pending.unshift(...run.lines);
+    else this.superseded = 0;
+    if (this.pending.length) { this.dueSince = Date.now(); this.answerSoon(again ? SUPERSEDED_SETTLE_MS : SETTLE_MS); }
+    else this.dueSince = 0;
   }
 
-  async deliver({ say, chat, leave }, lines) {
+  async deliver({ say, chat, leave }, replyTo) {
     for (const text of chat) this.report('chat', text, await this.api.chat(text));
-    if (say) return this.report('say', say, await this.api.say(say, lines.findLast((line) => line.id)?.id));
+    if (say) return this.report('say', say, await this.api.say(say, replyTo));
     if (!chat.length && !leave) this.report('pass', '', await this.api.pass());
     return undefined;
   }
@@ -144,6 +154,7 @@ export class MeetingLoop {
   }
 
   remember(event) {
+    if (event.type === 'speech' && event.id) this.lastSpeechId = event.id;
     if (event.type === 'speech') this.note(`${event.speaker}: ${event.text}`);
     if (event.type === 'chat') this.note(`Chat message: ${event.text}`);
     if (event.type === 'joined' || event.type === 'left') this.note(`(${event.name} ${event.type})`);

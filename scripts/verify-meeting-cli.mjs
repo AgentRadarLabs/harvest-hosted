@@ -167,6 +167,26 @@ const tests = {
     assert.match(run.stderr, /the call ended/);
   },
 
+  async 'meet: a superseded reply is answered again although the newer line is not marked for the agent, at most twice'() {
+    newCall({ speakAnswers: Array(3).fill({ status: 'rejected', reason: 'superseded' }) });
+    const echo = await agent('echo3', `${READ}console.log(lines.replaceAll('\\n', ' + '));`);
+    const run = harvest(['meet', link, '--agent', echo]);
+    await until('the first poll', () => call.polls.length);
+    say('Two plus?');
+    await until('the refused reply', () => did(speak).length === 1);
+    say('five.', { addressed: false });
+    const newest = call.events.at(-1).payload.segment_id;
+    await until('the second answer', () => did(speak).length === 2);
+    assert.equal(did(speak)[1].body.text, 'Ann: Two plus?');
+    assert.notEqual(did(speak)[0].body.reply_to_segment_id, newest);
+    assert.equal(did(speak)[1].body.reply_to_segment_id, newest, 'tied to the old line it would be refused forever');
+    await until('the third answer', () => did(speak).length === 3);
+    await delay(2500);
+    assert.equal(did(speak).length, 3, 'a room that always goes on does not make it answer forever');
+    call.ended = true;
+    assert.equal(await run.ended, 0, run.stderr);
+  },
+
   async 'meet: a long reply stops at the part that was cut off'() {
     newCall({ speakAnswers: [{ status: 'completed' }, { status: 'rejected', reason: 'post_interrupt_cooldown', retry_after_ms: 60_000 }] });
     const long = await agent('long', `${READ}console.log('A sentence that is long enough to matter here. '.repeat(20));`);
