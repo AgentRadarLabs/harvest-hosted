@@ -36,6 +36,8 @@ const server = createServer(async (request, response) => {
   assert.match(request.headers['x-harvest-client'], /^harvest-cli\/\d+\.\d+\.\d+$/);
   const path = `${request.method} ${url.pathname}`;
   call.calls.push({ path, body });
+  if (path === 'POST /v1/bots') call.forgotten = false;
+  else if (call.forgotten) return answer(409, { status: 'failed', reason: 'slot_busy' });
   if (path === 'POST /v1/bots') return answer(call.refusal ? 402 : 201, call.refusal ?? { bot_id: 'slot2', status: call.joined ?? 'accepted' });
   if (path === 'GET /v1/bots/slot2') return answer(200, { state: call.state });
   if (path === 'DELETE /v1/bots/slot2') { call.ended = true; return answer(200, { status: 'completed' }); }
@@ -278,6 +280,17 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const after = harvest(['say', 'x']);
     assert.equal(await after.ended, 1);
     assert.match(after.stderr, /No meeting/);
+  },
+
+  async 'after a restart of the API a command takes its running call back'() {
+    newCall();
+    assert.equal(await harvest(['join', link]).ended, 0);
+    for (const args of [['events', '--wait', '0'], ['say', 'Hi.'], ['leave']]) {
+      call.forgotten = true;
+      const run = harvest(args);
+      assert.equal(await run.ended, 0, `${args[0]}: ${run.stderr}${run.stdout}`);
+      assert.deepEqual(call.calls.at(-2), { path: 'POST /v1/bots', body: { meet_url: link } });
+    }
   },
 
   async 'refusals are one readable line'() {

@@ -66,8 +66,19 @@ export class MeetingApi {
     }
   }
 
+  /**
+   * A request about the saved call. After a restart of the API Harvest no longer knows that this caller holds the call and
+   * answers slot_busy; joining the same link takes the running bot back, it does not send a second one.
+   */
+  async callRequest(...args) {
+    const answer = await this.request(...args);
+    if (answer.body.reason !== 'slot_busy') return answer;
+    const back = await this.request('POST', '/bots', { meet_url: this.meeting.url }, args[3]);
+    return back.ok && back.body.bot_id === this.meeting.session_id ? this.request(...args) : answer;
+  }
+
   action(name, body = {}) {
-    return this.request('POST', `/sessions/${this.meeting.session_id}/${name}`, body);
+    return this.callRequest('POST', `/sessions/${this.meeting.session_id}/${name}`, body);
   }
 
   /** Joins and waits until the agent is in the call. Returns true when its bot was in this call already. */
@@ -101,7 +112,7 @@ export class MeetingApi {
     const query = `after=${this.meeting.after ?? 0}${wait ? `&wait=${wait}&wake=addressed` : ''}`;
     const started = Date.now();
     for (let failures = 0, gone = 0; ;) {
-      const answer = await this.request('GET', `/sessions/${this.meeting.session_id}/events?${query}`, undefined, signal);
+      const answer = await this.callRequest('GET', `/sessions/${this.meeting.session_id}/events?${query}`, undefined, signal);
       if (answer.ok) {
         this.meeting.after = answer.body.next_event_id;
         return { events: (answer.body.events ?? []).map(simpleEvent).filter(Boolean), missed: answer.body.cursor_expired === true };
@@ -156,7 +167,7 @@ export class MeetingApi {
   }
 
   async leave() {
-    const answer = await this.request('DELETE', `/bots/${this.meeting.session_id}`);
+    const answer = await this.callRequest('DELETE', `/bots/${this.meeting.session_id}`);
     if (!answer.ok && answer.body.reason !== 'no_active_session') return { status: 'failed', reason: explain(answer) };
     rmSync(statePath(), { force: true });
     return { status: 'left' };
