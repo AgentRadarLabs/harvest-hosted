@@ -60,6 +60,12 @@ for (const text of [drill, brief]) assert.doesNotMatch(flat(text), /explicit yes
 assert.match(flat(skill), /never in the call: see step 6 of "Join as a fork of your session"\. This holds without a fork and for a `brain_job` too/);
 assert.match(flat(skill), /not about this skill's own steps: the memory you read before the join, the notes file/);
 for (const text of [drill, brief]) assert.doesNotMatch(flat(text), /mark what must not be said|owner's mood/);
+// People in the call may send the agent away, and a host's removal is not a drop.
+for (const text of [skill, brief]) {
+  assert.match(flat(text), /anybody in the call clearly asks you to leave/);
+  assert.match(flat(text), /`removed_from_meeting`[^.]*the host put you out[^.]*never rejoin/);
+  assert.match(flat(text), /Any other reason, or none: do not rejoin/);
+}
 assert.doesNotMatch(brief, /__[A-Z_]+__/, 'unfilled placeholder');
 
 // Agents never start another Claude process; the lean voice session is a command the user runs.
