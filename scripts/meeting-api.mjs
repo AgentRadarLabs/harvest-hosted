@@ -15,8 +15,13 @@ const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 20_000;
 const GIVE_UP_MS = 5 * 60_000;
 // A gateway restart can answer no_active_session for a moment while it takes the running bodies back.
+// no_session: the call is over and its slot is free again.
+const ENDED = new Set(['no_active_session', 'no_session']);
 const ENDED_ANSWERS = 3;
 const ENDED_RETRY_MS = 2_000;
+// A wait that comes back empty at once was not held (an older server): do not ask in a tight loop.
+const EMPTY_WAIT_MS = 1_000;
+const LEAVE_GIVE_UP_MS = 60_000;
 // The gateway refuses a speak over 280 characters.
 const MAX_SPEAK_CHARS = 270;
 const MAX_RETRY_AFTER_MS = 5_000;
@@ -70,15 +75,17 @@ export class MeetingApi {
    * A request about the saved call. After a restart of the API Harvest no longer knows that this caller holds the call and
    * answers slot_busy; joining the same link takes the running bot back, it does not send a second one.
    */
-  async callRequest(...args) {
-    const answer = await this.request(...args);
+  async callRequest(method, path, body, signal) {
+    const answer = await this.request(method, path(), body, signal);
     if (answer.body.reason !== 'slot_busy') return answer;
-    const back = await this.request('POST', '/bots', { meet_url: this.meeting.url }, args[3]);
-    return back.ok && back.body.bot_id === this.meeting.session_id ? this.request(...args) : answer;
+    const back = await this.request('POST', '/bots', { meet_url: this.meeting.url }, signal);
+    if (!back.ok || !back.body.bot_id) return answer;
+    this.meeting.session_id = back.body.bot_id; // a join that waited in the queue had a queue id until now
+    return this.request(method, path(), body, signal);
   }
 
   action(name, body = {}) {
-    return this.callRequest('POST', `/sessions/${this.meeting.session_id}/${name}`, body);
+    return this.callRequest('POST', () => `/sessions/${this.meeting.session_id}/${name}`, body);
   }
 
   /** Joins and waits until the agent is in the call. Returns true when its bot was in this call already. */
@@ -109,16 +116,24 @@ export class MeetingApi {
    * Keeps trying through an outage: events stay on the server for 5 minutes. `ended` is set once the call is over.
    */
   async events(wait = 0, signal) {
-    const query = `after=${this.meeting.after ?? 0}${wait ? `&wait=${wait}&wake=addressed` : ''}`;
     const started = Date.now();
+    let missed = false;
     for (let failures = 0, gone = 0; ;) {
-      const answer = await this.callRequest('GET', `/sessions/${this.meeting.session_id}/events?${query}`, undefined, signal);
+      const asked = Date.now();
+      const answer = await this.callRequest('GET', () => `/sessions/${this.meeting.session_id}/events?after_event_id=${this.meeting.after ?? 0}`
+        + (wait ? `&wait=${wait}&wake=addressed` : ''), undefined, signal);
       if (answer.ok) {
-        this.meeting.after = answer.body.next_event_id;
-        return { events: (answer.body.events ?? []).map(simpleEvent).filter(Boolean), missed: answer.body.cursor_expired === true };
+        const { events = [], next_event_id: next, cursor_expired: expired } = answer.body;
+        missed ||= expired === true;
+        const restarted = next < (this.meeting.after ?? 0);
+        this.meeting.after = restarted ? 0 : next;
+        // Harvest restarted and its event ids began again: what was said since then is below the old cursor.
+        if (restarted) continue;
+        if (wait && !events.length && Date.now() - asked < EMPTY_WAIT_MS) await delay(EMPTY_WAIT_MS, undefined, { signal });
+        return { events: events.map(simpleEvent).filter(Boolean), missed };
       }
       if (answer.body.error === 'unknown_action') throw new HarvestError('This Harvest server is too old for the CLI: it has no events route.');
-      if (answer.body.reason === 'no_active_session') {
+      if (ENDED.has(answer.body.reason)) {
         if ((gone += 1) >= ENDED_ANSWERS) return { events: [], missed: false, ended: true };
         await delay(ENDED_RETRY_MS, undefined, { signal });
         continue;
@@ -166,9 +181,17 @@ export class MeetingApi {
     return answer.ok ? { status: 'passed' } : { status: 'failed', reason: explain(answer) };
   }
 
+  /** Tries for a minute: a bot that stays behind sits in the call without its agent. */
   async leave() {
-    const answer = await this.callRequest('DELETE', `/bots/${this.meeting.session_id}`);
-    if (!answer.ok && answer.body.reason !== 'no_active_session') return { status: 'failed', reason: explain(answer) };
+    const started = Date.now();
+    for (let failures = 0; ; failures += 1) {
+      const answer = await this.callRequest('DELETE', () => `/bots/${this.meeting.session_id}`);
+      if (answer.ok || ENDED.has(answer.body.reason)) break;
+      const passing = [0, 429].includes(answer.status) || answer.status >= 500;
+      const wait = answer.retryAfter * 1000 || Math.min(RETRY_BASE_MS * 2 ** failures, RETRY_MAX_MS);
+      if (!passing || Date.now() - started + wait > LEAVE_GIVE_UP_MS) return { status: 'failed', reason: explain(answer) };
+      await delay(wait);
+    }
     rmSync(statePath(), { force: true });
     return { status: 'left' };
   }

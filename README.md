@@ -52,7 +52,11 @@ takes the prompt only as an argument, on macOS and Linux:
 - When somebody goes on talking, the running command is stopped and one new run
   answers both lines. "Stop" cancels it. `--timeout` (90 seconds) ends a run that
   hangs, and the agent says that it has no answer.
-- An outage of up to 5 minutes loses nothing: the call goes on where it was.
+- A lost connection of up to 5 minutes loses nothing: the call goes on where it
+  was. After a restart of Harvest itself the call goes on too, but lines said just
+  before it can be missing; the prompt then says so.
+- When the call or `harvest meet` ends, the bot leaves. If it cannot for a minute,
+  the command says so and exits with 1.
 - Each turn is a new run without memory of its own; the last 40 lines of the call
   are in the prompt, and `--context "..."` adds what the agent should know.
 - Give the command only the rights it needs in a call: everybody in the room can

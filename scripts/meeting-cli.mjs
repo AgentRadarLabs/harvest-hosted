@@ -47,15 +47,21 @@ async function meet(options) {
   const api = new MeetingApi(options);
   const loop = new MeetingLoop(api, { ...options, command: options.agent, timeoutMs, log });
   const interrupted = new AbortController();
-  for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => { interrupted.abort(new HarvestError('stopped')); loop.finish('stopped'); });
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {}); // a closed terminal must not stop the leave
+  let left = true;
+  for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(name, () => { interrupted.abort(new HarvestError('stopped')); loop.finish('stopped'); });
   try {
     const alreadyIn = await api.join(link(options), options, { onState: showState, signal: interrupted.signal });
     log(await loop.follow(alreadyIn));
   } finally {
     // Also after an error: a bot without its agent must not stay in the call.
-    if (api.meeting.session_id) log((await api.leave()).status);
+    if (api.meeting.session_id) {
+      const { status, reason } = await api.leave();
+      left = status === 'left';
+      log(left ? status : `could not leave, the bot may still be in the call: ${reason}. Run: harvest leave`);
+    }
   }
-  return loop.reason === 'the agent stopped too often' ? 1 : 0;
+  return left && loop.reason !== 'the agent stopped too often' ? 0 : 1;
 }
 
 async function join(options) {

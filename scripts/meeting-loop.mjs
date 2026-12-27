@@ -126,24 +126,25 @@ export class MeetingLoop {
     }
     if (this.done || run.abort.signal.aborted) return; // it finished just as the newer line came
     run.speaking = true;
-    const result = await this.deliver(reply, run.replyTo);
+    const { again } = await this.deliver(reply, run.replyTo);
     this.run = null;
     if (reply.leave) { this.finish('the agent left'); return; }
-    // Superseded: somebody went on, so one new answer covers these lines and the newer one. The newer line is often
-    // not marked for the agent ("... two plus" / "five?"), so do not wait for one that is.
-    // Any other refused reply is dropped: nobody heard it, and the room has moved on.
-    const again = result?.status === 'not_heard' && result.reason === 'superseded' && (this.superseded += 1) < MAX_SUPERSEDED;
     if (again) this.pending.unshift(...run.lines);
     else this.superseded = 0;
     if (this.pending.length) { this.dueSince = Date.now(); this.answerSoon(again ? SUPERSEDED_SETTLE_MS : SETTLE_MS); }
     else this.dueSince = 0;
   }
 
+  /** Speaks first and posts after it: an answer that is made again must not post its chat lines twice. */
   async deliver({ say, chat, leave }, replyTo) {
-    for (const text of chat) this.report('chat', text, await this.api.chat(text));
-    if (say) return this.report('say', say, await this.api.say(say, replyTo));
-    if (!chat.length && !leave) this.report('pass', '', await this.api.pass());
-    return undefined;
+    const result = say ? this.report('say', say, await this.api.say(say, replyTo)) : undefined;
+    // Superseded: somebody went on, so one new answer covers these lines and the newer one. The newer line is often
+    // not marked for the agent ("... two plus" / "five?"), so do not wait for one that is.
+    // Any other refused reply is dropped: nobody heard it, and the room has moved on.
+    const again = !leave && result?.status === 'not_heard' && result.reason === 'superseded' && (this.superseded += 1) < MAX_SUPERSEDED;
+    if (!again) for (const text of chat) this.report('chat', text, await this.api.chat(text));
+    if (!say && !chat.length && !leave) this.report('pass', '', await this.api.pass());
+    return { again };
   }
 
   report(what, text, result) {
@@ -161,9 +162,7 @@ export class MeetingLoop {
   }
 
   note(text) {
-    // One line each and no control characters: a chat message must not pass for a line of somebody else.
-    // eslint-disable-next-line no-control-regex
-    const line = text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ');
+    const line = oneLine(text);
     this.history.push(line);
     if (this.history.length > HISTORY_LINES) this.history.shift();
     this.log(line);
@@ -174,12 +173,12 @@ export class MeetingLoop {
 ${this.name ? `Your name in the call is ${this.name}.\n` : ''}${this.context ? `\nAbout this call:\n${this.context}\n` : ''}
 The call so far, oldest first:
 <call>
-${this.history.map(untagged).join('\n')}
+${this.history.join('\n')}
 </call>
 
 Answer now:
 <lines>
-${lines.map((line) => untagged(line.type === 'chat' ? `Chat message: ${line.text}` : `${line.speaker}: ${line.text}`)).join('\n')}
+${lines.map((line) => oneLine(line.type === 'chat' ? `Chat message: ${line.text}` : `${line.speaker}: ${line.text}`)).join('\n')}
 </lines>
 `;
   }
@@ -212,7 +211,11 @@ ${lines.map((line) => untagged(line.type === 'chat' ? `Chat message: ${line.text
   }
 }
 
-/** The room must not be able to close the <call> block of the prompt. */
-function untagged(line) {
-  return line.replace(/<(?=\/?(?:call|lines)>)/gi, '(');
+/**
+ * A line of the room as one line of the prompt: no line breaks or control characters, so that a chat message cannot pass
+ * for a line of somebody else, and no tag that closes the <call> or <lines> block.
+ */
+function oneLine(text) {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/<(?=[\s/]*(?:call|lines)\b)/gi, '(');
 }

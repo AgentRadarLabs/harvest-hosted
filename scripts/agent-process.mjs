@@ -5,6 +5,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
 const STDERR_TAIL = 600;
+// A child of the agent can outlive it and keep its output open, so the end of the output is not waited for longer.
+const OUTPUT_GRACE_MS = 1_000;
 
 /** One run per turn: the prompt on stdin, the whole stdout is the reply. Rejects on a failure, a timeout and an abort. */
 export function runOnce(command, prompt, { timeoutMs, signal }) {
@@ -13,20 +15,26 @@ export function runOnce(command, prompt, { timeoutMs, signal }) {
     let out = '';
     let errors = '';
     let stopped;
-    const stop = (reason) => { stopped ??= reason; killTree(child); };
+    let settled = false;
+    const stop = (reason) => { stopped ??= reason; killTree(child); setTimeout(settle, OUTPUT_GRACE_MS, null); };
     const onAbort = () => stop(signal.reason);
     const timer = setTimeout(() => stop(new Error(`the agent did not answer in ${timeoutMs / 1000} s`)), timeoutMs);
-    const over = () => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); };
+    const settle = (code, error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      release(child);
+      if (stopped ?? error) reject(stopped ?? error);
+      else if (code !== 0) reject(new Error(`the agent exited with ${code}: ${errors.trim() || out.trim().slice(-STDERR_TAIL)}`));
+      else done(out);
+    };
     signal.addEventListener('abort', onAbort, { once: true });
     child.stdout.setEncoding('utf8').on('data', (text) => { out += text; });
     child.stderr.setEncoding('utf8').on('data', (text) => { errors = (errors + text).slice(-STDERR_TAIL); });
-    child.once('error', (error) => { over(); reject(error); });
-    child.once('close', (code) => {
-      over();
-      if (stopped) reject(stopped);
-      else if (code) reject(new Error(`the agent exited with ${code}: ${errors.trim() || out.trim().slice(-STDERR_TAIL)}`));
-      else done(out);
-    });
+    child.once('error', (error) => settle(null, error));
+    child.once('exit', (code) => setTimeout(settle, OUTPUT_GRACE_MS, code));
+    child.once('close', (code) => settle(code));
     child.stdin.end(prompt);
     if (signal.aborted) onAbort();
   });
@@ -38,12 +46,13 @@ export function runJsonl(command, { onLine, onExit }) {
   child.stderr.pipe(process.stderr, { end: false });
   createInterface({ input: child.stdout }).on('line', (line) => { if (line.trim()) onLine(parseLine(line)); });
   let over = false;
-  const exit = (reason) => { if (!over) { over = true; onExit(reason); } };
+  const exit = (reason) => { if (!over) { over = true; killTree(child); release(child); onExit(reason); } };
   child.once('error', (error) => exit(error.message));
+  child.once('exit', (code) => setTimeout(exit, OUTPUT_GRACE_MS, `exit code ${code}`));
   child.once('close', (code) => exit(`exit code ${code}`));
   return {
     send: (event) => { if (!over) child.stdin.write(`${JSON.stringify(event)}\n`); },
-    stop: () => { over = true; killTree(child); },
+    stop: () => { over = true; killTree(child); release(child); },
   };
 }
 
@@ -81,7 +90,13 @@ function start(command) {
 
 /** The command runs in a shell, so stopping only the shell would leave the agent itself running. */
 function killTree(child) {
-  if (!child.pid || child.exitCode !== null) return;
-  if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
-  else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* it has ended */ }
+  if (!child.pid) return;
+  if (process.platform === 'win32') { if (child.exitCode === null) spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true }); }
+  // The group, also when the shell itself has ended: its children may still run.
+  else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* all have ended */ }
+}
+
+/** Output that somebody still holds open must not keep this process alive. */
+function release(child) {
+  for (const stream of [child.stdin, child.stdout, child.stderr]) stream.destroy();
 }
