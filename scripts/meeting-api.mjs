@@ -181,6 +181,12 @@ export class MeetingApi {
     return answer.ok ? { status: 'passed' } : { status: 'failed', reason: explain(answer) };
   }
 
+  /** A bug report or feature request; Harvest adds the meeting and the recent errors itself. */
+  async report(body) {
+    const answer = await this.request('POST', '/feedback', body);
+    return answer.ok && answer.body.report_id ? { status: 'received', report_id: answer.body.report_id } : { status: 'not_received', reason: explain(answer) };
+  }
+
   /** Tries for a minute: a bot that stays behind sits in the call without its agent. */
   async leave() {
     const started = Date.now();

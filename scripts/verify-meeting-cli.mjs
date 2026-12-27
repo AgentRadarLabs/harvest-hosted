@@ -64,6 +64,7 @@ const server = createServer(async (request, response) => {
     await delay(scripted.delay ?? 30);
     return answer(scripted.status === 'rejected' ? 409 : 200, scripted);
   }
+  if (path === 'POST /v1/feedback') return answer(call.feedback ? 409 : 200, call.feedback ?? { status: 'received', report_id: 'fb_1' });
   if (/^POST \/v1\/sessions\/slot2\/(chat|pass)$/.test(path)) return answer(200, { status: 'completed' });
   return answer(404, { error: 'unknown_action' });
 });
@@ -426,6 +427,21 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const run = harvest(['say', 'Hi.']);
     assert.equal(await run.ended, 0, run.stdout);
     assert.equal(call.calls.at(-1).path, speak);
+  },
+
+  async 'bug and idea file a report without a meeting and print the ticket id'() {
+    newCall();
+    const bug = harvest(['bug', 'Did', 'not', 'hear', 'me', '--details', '-'], 'Asked twice.\n');
+    assert.equal(await bug.ended, 0);
+    assert.deepEqual(JSON.parse(bug.stdout), { status: 'received', report_id: 'fb_1' });
+    assert.equal(await harvest(['idea', 'Louder voice']).ended, 0);
+    assert.deepEqual(did('POST /v1/feedback').map((entry) => entry.body), [
+      { type: 'bug', title: 'Did not hear me', description: 'Asked twice.' },
+      { type: 'feature_request', title: 'Louder voice', description: 'Louder voice' }]);
+    newCall({ feedback: { status: 'rejected', reason: 'title_too_long' } });
+    const refused = harvest(['bug', 'x']);
+    assert.equal(await refused.ended, 1);
+    assert.deepEqual(JSON.parse(refused.stdout), { status: 'not_received', reason: 'title_too_long' });
   },
 
   async 'refusals are one readable line'() {

@@ -71,6 +71,9 @@ An agent that runs shell commands can hold the call itself with `harvest join`,
 `harvest events --wait 50`, `harvest say`, `harvest chat`, `harvest pass` and
 `harvest leave`. See `harvest help`.
 
+`harvest bug "<title>" --details "<what happened>"` and `harvest idea "<title>"`
+report to Harvest, in or out of a call, and print the ticket id.
+
 ## Developer API
 
 For a product integration, first get written permission from Harvest AI under

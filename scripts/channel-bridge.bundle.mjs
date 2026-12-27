@@ -31169,24 +31169,30 @@ var core_tools_default = {
         properties: {
           url: {
             type: "string",
-            format: "uri"
+            format: "uri",
+            description: "The full meeting link, with its passcode part if it has one."
           },
           session_id: {
+            description: "Omit it: Harvest picks your session.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           async: {
+            description: "true: return at once with an operation_id. Many options below need it. Default false.",
             type: "boolean"
           },
           identity: {
+            description: "Name, look and voice for this call only. Unset fields keep your saved profile (set_agent_profile).",
             type: "object",
             properties: {
               name: {
+                description: "Your name in the call; people call you by it.",
                 type: "string",
                 minLength: 1,
                 maxLength: 80
               },
               addressAliases: {
+                description: "Other names you answer to, e.g. how the transcript may spell yours.",
                 maxItems: 8,
                 type: "array",
                 items: {
@@ -31201,10 +31207,12 @@ var core_tools_default = {
                 maxLength: 80
               },
               color: {
+                description: "Accent colour of your tile, six-digit hex.",
                 type: "string",
                 pattern: "^#[0-9a-fA-F]{6}$"
               },
               mascot: {
+                description: "The character on your camera tile: cube, orbit or ember; the older names are drawn as the closest of these.",
                 type: "string",
                 enum: [
                   "cube",
@@ -31228,6 +31236,7 @@ var core_tools_default = {
                 ]
               },
               backdrop: {
+                description: "The pattern behind the character.",
                 type: "string",
                 enum: [
                   "room",
@@ -31240,17 +31249,29 @@ var core_tools_default = {
                 ]
               },
               persona: {
+                description: "Who you are and how you behave.",
                 type: "string",
                 maxLength: 1e3
               },
               disclosure: {
+                description: "The sentence that tells the room you are an AI.",
                 type: "string",
                 minLength: 1,
                 maxLength: 200
               },
               voice: {
+                description: "Saved-profile voice id, as in get_agent_profile options.",
                 type: "string",
                 enum: [
+                  "neural2-d",
+                  "neural2-f",
+                  "neural2-j",
+                  "neural2-h",
+                  "neural2-g",
+                  "neural2-a",
+                  "neural2-i",
+                  "neural2-c",
+                  "neural2-e",
                   "charon",
                   "puck",
                   "kore",
@@ -31284,6 +31305,7 @@ var core_tools_default = {
                 ]
               },
               avatar: {
+                description: "Avatar slug, as in get_agent_profile options.",
                 type: "string",
                 enum: [
                   "tiko",
@@ -31295,6 +31317,7 @@ var core_tools_default = {
                 ]
               },
               voiceSpeed: {
+                description: "How fast you speak: slow 1.0x, medium 1.25x, fast 1.5x.",
                 type: "string",
                 enum: [
                   "slow",
@@ -31318,12 +31341,14 @@ var core_tools_default = {
                 properties: {
                   version: {
                     type: "number",
-                    const: 1
+                    const: 1,
+                    description: "Always 1."
                   },
                   goal: {
                     type: "string",
                     minLength: 1,
-                    maxLength: 1e3
+                    maxLength: 1e3,
+                    description: "What the call should achieve."
                   },
                   agenda: {
                     maxItems: 12,
@@ -31332,7 +31357,8 @@ var core_tools_default = {
                       type: "string",
                       minLength: 1,
                       maxLength: 400
-                    }
+                    },
+                    description: "Topics in order."
                   },
                   participants: {
                     maxItems: 32,
@@ -31343,9 +31369,11 @@ var core_tools_default = {
                         name: {
                           type: "string",
                           minLength: 1,
-                          maxLength: 128
+                          maxLength: 128,
+                          description: "Name as shown in the call."
                         },
                         role: {
+                          description: "Who they are.",
                           type: "string",
                           minLength: 1,
                           maxLength: 200
@@ -31355,7 +31383,8 @@ var core_tools_default = {
                         "name"
                       ],
                       additionalProperties: false
-                    }
+                    },
+                    description: "Who you expect."
                   },
                   constraints: {
                     maxItems: 12,
@@ -31364,11 +31393,13 @@ var core_tools_default = {
                       type: "string",
                       minLength: 1,
                       maxLength: 400
-                    }
+                    },
+                    description: "Rules for you in this call."
                   },
                   recent_summary: {
                     type: "string",
-                    maxLength: 2e3
+                    maxLength: 2e3,
+                    description: "What happened before the call."
                   }
                 },
                 required: [
@@ -31385,11 +31416,13 @@ var core_tools_default = {
                 type: "object",
                 properties: {
                   goal: {
+                    description: "What the call should achieve.",
                     type: "string",
                     minLength: 1,
                     maxLength: 1e3
                   },
                   facts: {
+                    description: "Facts you may use.",
                     maxItems: 12,
                     type: "array",
                     items: {
@@ -31399,6 +31432,7 @@ var core_tools_default = {
                     }
                   },
                   dont_say: {
+                    description: "Exact phrases that are never spoken.",
                     maxItems: 12,
                     type: "array",
                     items: {
@@ -31408,6 +31442,7 @@ var core_tools_default = {
                     }
                   },
                   speak_policy: {
+                    description: "When you may speak.",
                     type: "string",
                     enum: [
                       "only_when_addressed",
@@ -31415,11 +31450,13 @@ var core_tools_default = {
                     ]
                   },
                   language: {
+                    description: "Language to speak.",
                     type: "string",
                     minLength: 1,
                     maxLength: 64
                   },
                   brief_md: {
+                    description: "Anything else, as Markdown.",
                     type: "string",
                     minLength: 1,
                     maxLength: 4e3
@@ -31434,21 +31471,25 @@ var core_tools_default = {
             type: "object",
             properties: {
               waiting_room_s: {
+                description: "In the lobby, not admitted: 30-3600, 0 = off (1 h).",
                 type: "integer",
                 minimum: -9007199254740991,
                 maximum: 9007199254740991
               },
               no_one_joined_s: {
+                description: "In the call, nobody came: 30-3600, 0 = off.",
                 type: "integer",
                 minimum: -9007199254740991,
                 maximum: 9007199254740991
               },
               everyone_left_s: {
+                description: "Alone after others left: 10-3600, 0 = off.",
                 type: "integer",
                 minimum: -9007199254740991,
                 maximum: 9007199254740991
               },
               max_duration_s: {
+                description: "Whole call: 60-21600, 0 = the 6 h cap.",
                 type: "integer",
                 minimum: -9007199254740991,
                 maximum: 9007199254740991
@@ -31535,11 +31576,13 @@ var core_tools_default = {
             type: "object",
             properties: {
               goal: {
+                description: "What the call should achieve.",
                 type: "string",
                 minLength: 1,
                 maxLength: 1e3
               },
               facts: {
+                description: "Facts you may use.",
                 maxItems: 12,
                 type: "array",
                 items: {
@@ -31549,6 +31592,7 @@ var core_tools_default = {
                 }
               },
               dont_say: {
+                description: "Exact phrases that are never spoken.",
                 maxItems: 12,
                 type: "array",
                 items: {
@@ -31558,6 +31602,7 @@ var core_tools_default = {
                 }
               },
               speak_policy: {
+                description: "When you may speak.",
                 type: "string",
                 enum: [
                   "only_when_addressed",
@@ -31565,11 +31610,13 @@ var core_tools_default = {
                 ]
               },
               language: {
+                description: "Language to speak.",
                 type: "string",
                 minLength: 1,
                 maxLength: 64
               },
               brief_md: {
+                description: "Anything else, as Markdown.",
                 type: "string",
                 minLength: 1,
                 maxLength: 4e3
@@ -31619,10 +31666,12 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           operation_id: {
+            description: "operation_id from join_meeting. Omit it for your latest join.",
             type: "string",
             minLength: 1,
             maxLength: 128,
@@ -31649,28 +31698,34 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           text: {
             type: "string",
             minLength: 1,
-            maxLength: 1e3
+            maxLength: 1e3,
+            description: "What to say, plain words."
           },
           await_playback: {
+            description: "false: return when the sound starts. Default true: return when it ends.",
             type: "boolean"
           },
           reply_to_segment_id: {
+            description: "segment_id of the line you answer.",
             type: "string",
             minLength: 1,
             maxLength: 128
           },
           audio_b64: {
+            description: "Your own audio instead of the Harvest voice: PCM16 LE mono, base64. text is its transcript.",
             type: "string",
             maxLength: 4e6,
             pattern: "^[A-Za-z0-9+/]*={0,2}$"
           },
           sample_rate: {
+            description: "Of audio_b64, in Hz. Default 16000.",
             type: "integer",
             minimum: 8e3,
             maximum: 48e3
@@ -31709,14 +31764,16 @@ var core_tools_default = {
               id: {
                 type: "string",
                 minLength: 1,
-                maxLength: 64
+                maxLength: 64,
+                description: "New for each task; the same in start and done."
               },
               state: {
                 type: "string",
                 enum: [
                   "start",
                   "done"
-                ]
+                ],
+                description: "start: work begins; done: this line is its result."
               },
               eta_s: {
                 description: "With start: how long you expect the work to take, in seconds.",
@@ -31753,13 +31810,15 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           text: {
             type: "string",
             minLength: 1,
-            maxLength: 2e3
+            maxLength: 2e3,
+            description: "The message; links are fine."
           }
         },
         required: [
@@ -31784,15 +31843,18 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           limit: {
+            description: "How many lines, 1-50. Default 12.",
             type: "integer",
             minimum: 1,
             maximum: 50
           },
           since_seq: {
+            description: "Only lines after this cursor.",
             type: "integer",
             minimum: 0,
             maximum: 9007199254740991
@@ -31817,33 +31879,40 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           after_event_id: {
+            description: "next_event_id from the previous page. Omit for the oldest kept event.",
             type: "integer",
             minimum: 0,
             maximum: 9007199254740991
           },
           limit: {
+            description: "Events per page, 1-200. Default 200.",
             type: "integer",
             minimum: 1,
             maximum: 200
           },
           wait_secs: {
+            description: "Wait up to this long for a new event, 1-50. Omit to return at once.",
             type: "integer",
             minimum: 1,
             maximum: 50
           },
           include_partials: {
+            description: "With wait_secs: also return a line still being spoken.",
             type: "boolean"
           },
           after_partial_id: {
+            description: "partial_id you already have.",
             type: "integer",
             minimum: 0,
             maximum: 9007199254740991
           },
           wake: {
+            description: "addressed: lines not aimed at you do not end the wait.",
             type: "string",
             enum: [
               "addressed"
@@ -31870,6 +31939,7 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           }
@@ -31893,15 +31963,18 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           html: {
+            description: "One page. Not together with slides.",
             type: "string",
             minLength: 1,
             maxLength: 1e5
           },
           slides: {
+            description: "All slides in order, one HTML page each, up to 40.",
             minItems: 1,
             maxItems: 40,
             type: "array",
@@ -31930,6 +32003,7 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           }
@@ -31949,12 +32023,14 @@ var core_tools_default = {
   ],
   more: [
     "admit_waiting",
+    "bug_report",
     "close_participant_page",
     "complete_brain_job",
     "control_shared_video",
     "create_share_upload",
     "create_webhook_subscription",
     "deactivate_webhook_subscription",
+    "feature_request",
     "get_agent_profile",
     "get_balance",
     "get_call_quality",
@@ -31989,7 +32065,6 @@ var core_tools_default = {
     "start_visual_capture",
     "stop_screen_share",
     "stop_visual_capture",
-    "submit_feedback",
     "take_screenshot",
     "toggle_microphone",
     "unmute_microphone",

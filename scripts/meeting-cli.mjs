@@ -19,13 +19,17 @@ const HELP = `Put any command line agent into a Google Meet, Zoom or Microsoft T
   harvest pass                   no answer to the last line
   harvest leave                  leave the call
 
+  harvest bug <title>            report a problem to Harvest; prints report_id, the ticket id
+  harvest idea <title>           ask Harvest for a feature; prints report_id
+      --details TEXT   what happened or what you need ("-" reads stdin; default: the title)
+
   meet and join: --name NAME  --context TEXT  --language CODE (en or ru)
   harvest register device-start --email ADDRESS, then: harvest register device-wait   get a key
 
   Agents: "codex exec --skip-git-repo-check -"   "claude -p"   "gemini"   "ollama run llama3.2"   "llm"`;
 
-const VALUE_FLAGS = new Set(['agent', 'timeout', 'wait', 'name', 'context', 'language', 'api']);
-const COMMANDS = { meet, join, events, say, chat, pass, leave };
+const VALUE_FLAGS = new Set(['agent', 'timeout', 'wait', 'name', 'context', 'language', 'details', 'api']);
+const COMMANDS = { meet, join, events, say, chat, pass, leave, bug: report('bug'), idea: report('feature_request') };
 
 export async function runMeetingCommand([command, ...args]) {
   try {
@@ -104,6 +108,16 @@ async function leave(options) {
   const result = await MeetingApi.saved(options).leave();
   print(result);
   return result.status === 'left' ? 0 : 1;
+}
+
+function report(type) {
+  return async (options) => {
+    const title = text(options);
+    const description = options.details === '-' ? readFileSync(0, 'utf8').trim() : options.details;
+    const result = await new MeetingApi(options).report({ type, title, description: description || title });
+    print(result);
+    return result.status === 'received' ? 0 : 1;
+  };
 }
 
 function parse(args) {
