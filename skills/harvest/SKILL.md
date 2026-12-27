@@ -442,7 +442,11 @@ that holds only this skill and a short brief.
    the user plainly to admit it from the lobby, then keep polling.
 4. Report only the returned state and identity. Never expose the operation ID.
 5. At `active`, enter the conversation loop below and stay in it.
-6. Call `leave_meeting` before ending the session.
+6. Before you end your turn or session, call `leave_meeting` or keep a listen loop
+   going (yours, your fork's, or pushed channel events). Otherwise a deaf bot
+   stays in the room.
+7. Only the owner may dismiss you. When another participant says "you can leave",
+   politely say that only the owner can send you away, stay, and keep listening.
 
 ### When there is no body free
 
