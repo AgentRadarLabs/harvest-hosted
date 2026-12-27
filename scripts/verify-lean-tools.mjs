@@ -61,6 +61,10 @@ try {
   assert.match(skill, /only if `harvest_more` `\{"tool":"update_job"\}` finds the tool .* or a `done` line returns `held_hand_raised`\. Otherwise the result is an ordinary line/);
   assert.doesNotMatch(skill, /`speak` has no `job`/);
   assert.ok(client.getInstructions().length <= 200, 'server instructions stay short');
+  assert.match(client.getInstructions(), /English or Russian only/);
+  assert.match(speak.description, /Harvest speaks only English and Russian/);
+  assert.match(skill, /Harvest hears and speaks English and Russian only\./);
+  assert.match(skill, /No other language is supported: if your user needs one, tell them first\./);
   await client.callTool({ name: 'turn_ended', arguments: {} });
   await new Promise((done) => setTimeout(done, 300));
   assert.deepEqual(requests, [], 'initialize, tools/list and the Stop hook never reach Harvest');
