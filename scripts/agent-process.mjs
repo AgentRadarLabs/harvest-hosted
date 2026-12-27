@@ -77,7 +77,8 @@ export function parseReply(output) {
     else if (/^LEAVE\.?$/.test(line)) reply.leave = true;
     else if (line && !/^PASS\.?$/.test(line)) spoken.push(line.replace(/^(?:#{1,6}|[-*•])\s+/, '').replace(/\*\*|__|`/g, ''));
   }
-  reply.say = spoken.join(' ');
+  // Models like to give the reason first ("Nothing to answer. PASS"): that is still silence.
+  reply.say = /(?:^|\s)PASS\.?$/.test(spoken.at(-1) ?? '') ? '' : spoken.join(' ');
   return reply;
 }
 

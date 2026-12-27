@@ -111,6 +111,8 @@ const tests = {
   async 'agent output: speech, chat, silence, leave'() {
     assert.deepEqual(parseReply('\u001b[32mHi **Ann**.\u001b[0m\n- And `Bob`.\n'), { say: 'Hi Ann. And Bob.', chat: [], leave: false });
     assert.deepEqual(parseReply('<think>PASS or not?\nHm.</think>\nPASS\n'), { say: '', chat: [], leave: false });
+    assert.equal(parseReply('Ann only said my name.\nNothing to answer. Printing PASS.').say, '');
+    assert.equal(parseReply('You need a pass.').say, 'You need a pass.');
     assert.deepEqual(parseReply('Sent.\nCHAT: https://a.example/x_y\nLEAVE'), { say: 'Sent.', chat: ['https://a.example/x_y'], leave: true });
   },
 
