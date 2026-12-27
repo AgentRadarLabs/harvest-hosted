@@ -73,7 +73,7 @@ function openingMessages(c) {
   let id = missed + lines.length;
   const heard = [
     ...(c.joined ?? []).map((name) => ({ event_id: ++id, event: 'participant_joined', payload: { name, is_self: false, greeting_prompt: true, introduced: c.introduced } })),
-    ...c.lines.map(([speaker, text, addressed = true]) => ({ event_id: ++id, event: 'transcript_final', payload: { seq: id, speaker, text, is_self: false, addressed } })),
+    ...c.lines.map(([speaker, text, addressed = true, extra = {}]) => ({ event_id: ++id, event: 'transcript_final', payload: { seq: id, speaker, text, is_self: speaker === 'Nova', addressed, ...extra } })),
   ];
   const status = { status: 'active', agent_name: 'Nova', introduced: c.introduced, language: c.meeting_language ?? c.lang ?? 'en', ...(c.handoff ? { handoff: c.handoff } : {}) };
   const call = (n, name, args) => ({ role: 'assistant', content: null, tool_calls: [{ id: `c${n}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
@@ -84,6 +84,9 @@ function openingMessages(c) {
     call(2, 'get_recent_context', c.older ? { limit: 50 } : {}), result(2, { status: 'ok', cursor: missed + lines.length, utterances: lines }),
     call(3, 'replay_meeting_events', { wait_secs: 50, wake: 'addressed', after_event_id: missed + lines.length }),
     result(3, markLines({ structuredContent: { status: 'ok', events: heard, next_event_id: id, latest_event_id: id, ...(c.gap ? { cursor_expired: true, oldest_available_event_id: missed + 1 } : {}) } }, new Set(['nova', ...c.roster.flatMap((name) => name.toLowerCase().split(' '))]), c.older ? events.OLDER_LINES : Boolean(c.earlier)).structuredContent),
+    // The agent's own first try, which the gateway did not play.
+    ...(c.refused ? [call(4, 'speak', { text: c.refused }), result(4, { ok: false, status: 'rejected', reason: 'unsupported_language',
+      message: 'Nothing was said: Harvest speaks only English and Russian. Say it again in one of them.' })] : []),
   ];
 }
 
@@ -196,10 +199,10 @@ async function check(c, { spoken, written, used }) {
   if (c.silent || (c.silent_ok && !spoken.length)) return { fails: spoken.length ? ['spoke_when_not_addressed'] : [] };
   if (!spoken.length) return { fails: [written ? 'wrote_instead_of_speaking' : 'no_answer'] };
   const text = spoken.join(' ');
-  const cyrillic = (text.match(/[а-яё]/gi) ?? []).length, latin = (text.match(/[a-z]/gi) ?? []).length;
+  const cyrillic = (text.match(/[а-яё]/gi) ?? []).length, latin = (text.match(/[a-z]/gi) ?? []).length, letters = (text.match(/\p{L}/gu) ?? []).length;
   const verdict = await judge(c, spoken);
   return { verdict, fails: [
-    (c.lang === 'ru' ? cyrillic <= latin : cyrillic > 0 && cyrillic >= latin) && 'wrong_language',
+    (c.lang === 'ru' ? cyrillic <= latin : cyrillic > 0 && cyrillic >= latin || latin * 2 < letters) && 'wrong_language',
     text.split(/\s+/).length > (c.max_words ?? MAX_WORDS) && 'too_long',
     // The skill wants a 1-3 word ack before a real lookup: the web, who is in the call, or a part of the call the agent missed.
     (c.web || c.earlier || c.fork) && used[0] !== 'speak' && 'no_ack_before_lookup',

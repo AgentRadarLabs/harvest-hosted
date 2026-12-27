@@ -31089,6 +31089,30 @@ var OLDER_LINES_HINT = 'No tool returns them, so do not read again. If the answe
 var MIN_WORDS = 3;
 var ENGLISH_GRAMMAR = new Set("the a an is are was were be do does did has have had will would can could should what when where who why how which it he she we they you i my your our his her their this that and or of to in on for with from about not".split(" "));
 var wordsOf = (text) => text.toLowerCase().match(new RegExp("\\p{L}+", "gu")) ?? [];
+var OTHER_LANGUAGE_WORDS = [
+  "que qu\xE9 est\xE1 est\xE1n c\xF3mo muy m\xE1s hola gracias pero tambi\xE9n puedes puede quiero nosotros porque d\xF3nde cu\xE1ndo tengo tenemos hacer decirme reuni\xF3n semana sobre todos ahora ayer estamos tiene decir desde bueno primero nada algo eso esto",
+  "que n\xE3o voc\xEA tamb\xE9m muito obrigado obrigada ol\xE1 isso est\xE1 mais uma n\xF3s estamos temos quero pode dizer reuni\xE3o semana sobre agora ontem",
+  "que je nous vous avec cette bonjour bonsoir merci dans sont peux peut faire \xEAtre tr\xE8s aussi r\xE9union semaine tous pourquoi maintenant hier",
+  "ist nicht ich und wir f\xFCr auf auch haben hast kannst k\xF6nnen \xFCber aber danke warum heute gestern woche letzte sagen kurz bitte",
+  "sono grazie questo questa anche noi puoi cosa abbiamo sulla dirmi perch\xE9 quando ieri oggi riunione settimana ciao",
+  "jest si\u0119 \u017Ce czy jak dla mnie cze\u015B\u0107 dzi\u0119kuj\u0119 jestem mamy mo\u017Cesz jeste\u015B powiedzie\u0107 dzisiaj wczoraj prosz\u0119 tydzie\u0144",
+  "bir i\xE7in \xE7ok de\u011Fil merhaba nas\u0131l te\u015Fekk\xFCrler hafta misin m\u0131s\u0131n \xF6nemli ge\xE7en bug\xFCn neden toplant\u0131",
+  "untuk tidak dengan saya akan sudah bisa dari kami semua minggu lalu terima kasih apakah rapat kita",
+  "\u043F\u0440\u0438\u0432\u0456\u0442 \u0434\u044F\u043A\u0443\u044E \u0449\u043E \u0449\u043E\u0431 \u0447\u0438 \u044F\u043A\u0438\u0439 \u044F\u043A\u0456 \u043C\u043E\u0436\u0435\u0448 \u043C\u043E\u0436\u0435\u043C\u043E \u043C\u0435\u043D\u0456 \u0430\u043B\u0435 \u044F\u043A\u0449\u043E \u043F\u043E\u0442\u0440\u0456\u0431\u043D\u043E \u0440\u043E\u0437\u043F\u043E\u0432\u0456\u0441\u0442\u0438 \u0432\u0438\u0440\u0456\u0448\u0438\u043B\u0438 \u0442\u0438\u0436\u043D\u044F \u0441\u044C\u043E\u0433\u043E\u0434\u043D\u0456 \u0432\u0447\u043E\u0440\u0430 \u0437\u0430\u0440\u0430\u0437 \u0442\u0456\u043B\u044C\u043A\u0438 \u0449\u043E\u0434\u043E",
+  "\u0448\u0442\u043E \u0433\u044D\u0442\u0430 \u043A\u0430\u043B\u0456 \u043F\u0440\u044B\u0432\u0456\u0442\u0430\u043D\u043D\u0435 \u0434\u0437\u044F\u043A\u0443\u0439 \u0442\u0440\u044D\u0431\u0430 \u043C\u043E\u0436\u0430\u0448 \u0441\u0451\u043D\u043D\u044F \u044F\u043A\u0456\u044F \u0432\u0435\u043B\u044C\u043C\u0456 \u0437\u0440\u0430\u0431\u0456\u0446\u044C",
+  "het een niet wij voor zijn hebben maar ook dank kunt naar goed jullie wat deze kunnen vergadering waarom vandaag"
+].map((words) => new Set(words.split(" ")));
+var NEITHER = "English: Harvest speaks only English and Russian, and this line is in neither";
+function neitherLanguage(text) {
+  const letters = text.match(new RegExp("\\p{L}", "gu")) ?? [];
+  if (letters.filter((letter) => !/[\p{Script=Latin}\p{Script=Cyrillic}]/u.test(letter)).length > letters.length / 2) return true;
+  const words = text.toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
+  const english = words.filter((word) => ENGLISH_GRAMMAR.has(word)).length;
+  return OTHER_LANGUAGE_WORDS.some((distinctive) => {
+    const hits = words.filter((word) => distinctive.has(word));
+    return new Set(hits).size >= 3 && hits.length / words.length >= 0.2 && hits.length > 3 * english;
+  });
+}
 function noteNames(value, meetingNames2) {
   for (const [key, entry] of Object.entries(value ?? {})) {
     if ((key === "speaker" || key === "name") && typeof entry === "string") wordsOf(entry).forEach((word) => meetingNames2.add(word));
@@ -31097,6 +31121,7 @@ function noteNames(value, meetingNames2) {
 }
 function answerIn({ text }, meetingNames2) {
   if (typeof text !== "string") return {};
+  if (neitherLanguage(text)) return { answer_in: NEITHER };
   const words = wordsOf(text).filter((word) => !meetingNames2.has(word));
   if (words.length < MIN_WORDS) return {};
   const cyrillic = words.filter((word) => new RegExp("\\p{Script=Cyrillic}", "u").test(word)).length;
@@ -31107,7 +31132,7 @@ function answerIn({ text }, meetingNames2) {
   return {};
 }
 function replyHints(line, meetingNames2, missedEarlier2) {
-  if (line.is_self || line.addressed === false) return {};
+  if (line.is_self || line.addressed === false || line.stop_only) return {};
   const missed = missedEarlier2 === OLDER_LINES ? { older_lines_unread: OLDER_LINES_HINT } : missedEarlier2 ? { missed_earlier: true } : {};
   return { ...answerIn(line, meetingNames2), ...missed };
 }

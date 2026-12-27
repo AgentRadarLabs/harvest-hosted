@@ -129,6 +129,14 @@ try {
   await until(() => streams.length === 2, 'SSE stream of the new session');
   assert.equal(await missed(), true, 'the session was replaced');
 
+  // A third language is answered in English; what only looks like one is not.
+  for (const text of ['می‌توانی بگویی بودجه پروژه چقدر است؟', '¿Me puedes decir qué presupuesto tenemos para la reunión?', 'Чи можеш розповісти, що ми вирішили щодо бюджету?']) {
+    assert.match((await pushed(text)).answer_in, /^English: Harvest speaks only English and Russian/, text);
+  }
+  assert.match((await pushed('Did Oscar de la Renta sign the contract?')).answer_in, /Latin/);
+  assert.match((await pushed('Бюджет на пілот сорок две тисячі доларів, а запуск в марте.')).answer_in, /Cyrillic/, 'Russian that speech recognition wrote with Ukrainian letters');
+  assert.equal((await pushed('سلام، بودجه پروژه چقدر است؟', { stop_only: true })).answer_in, undefined, 'Harvest answered this line itself');
+
   // A new meeting: a body this process started has heard what the agent has, and the old names are gone.
   assert.match((await pushed('Борис, what did they say?', { speaker: 'Борис' })).answer_in, /Latin/);
   await call('leave_meeting');
