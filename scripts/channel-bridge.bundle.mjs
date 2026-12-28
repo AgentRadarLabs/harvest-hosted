@@ -32447,7 +32447,11 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
 async function connectRemote() {
   const started = Date.now();
   log(`connecting to ${options.url}`);
-  const client = new Client({ name: "harvest-hosted-bridge", version: CLIENT_VERSION });
+  const host = local.getClientVersion()?.name;
+  const client = new Client(
+    { name: "harvest-hosted-bridge", version: CLIENT_VERSION },
+    host ? { capabilities: { experimental: { "harvest/host": { name: host } } } } : void 0
+  );
   const connection = { client, gone: false, since: started };
   const transport = new StreamableHTTPClientTransport(new URL(options.url), {
     fetch: (url2, init) => init?.method === "GET" ? openEventStream(url2, init, connection) : http1Fetch(url2, init),
