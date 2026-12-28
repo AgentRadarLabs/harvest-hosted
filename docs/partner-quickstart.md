@@ -4,6 +4,8 @@ For AgentRadar, GigRadar and other authorized integrations. Harvest is a full Go
 
 Verified interface snapshot: 2026-10-03. The public installer is **0.2.8**. The hosted tarball includes `harvest-hosted/api`; npm `latest` still resolves to **0.1.1**, so use the pinned tarball below. Native Live delegation is an unreleased preview, [client PR #28](https://github.com/AgentRadarLabs/harvest-hosted/pull/28), and is not required here.
 
+Harvest hears and speaks English and Russian only. No other language is supported: `speak` refuses it with `unsupported_language`.
+
 ## 1. Prerequisites and install
 
 Use Node.js 18+, a supported agent CLI, and an owner-authorized Google Meet. The account owner signs in at [Harvest agents](https://tryharvest.ai/agents), creates an agent and supplies its one-time credential to the installer through `HARVEST_TOKEN`. Keep it out of prompts, screenshots, command-line arguments and source control. The installer imports it into owner-only private storage; it does not create accounts or retrieve credentials for you.

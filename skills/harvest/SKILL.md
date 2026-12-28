@@ -429,6 +429,8 @@ that holds only this skill and a short brief.
 ## Meeting lifecycle
 
 1. Call `join_meeting` with the supplied URL, chosen session, and `async=true`.
+   If the call is or may be in Russian, add `languages: ["ru","en"]`, most likely
+   first. No other language is supported: if your user needs one, tell them first.
    Remote MCP clients can time out before Google's admission window if they use
    the blocking form. Set `agent_model` to your own model id (for example
    `claude-opus-4-5`); support uses it to tell which model ran a call.
@@ -665,14 +667,19 @@ only when the agent's own queued answer has become wrong and should be dropped.
   question once.
 - In a one-on-one call (only one other person has spoken), a greeting or
   question is meant for you even without your name: answer it.
-- Answer in the language the person used, even if the meeting language is set
-  to another one or the call so far was in another one. `answer_in` on a line
+- Harvest hears and speaks English and Russian only. Answer in the one the person
+  used, even if the meeting language is set to the other one or the call so far
+  was in the other one. `answer_in` on a line
   is a hint: if the line clearly reads otherwise, follow the line. A request for
-  another language goes first.
+  the other of the two goes first.
+- When someone speaks a third language, Harvest itself says once "I only speak
+  English and Russian for now.": do not repeat it, and answer later lines in that
+  language in English. `speak` refuses text in another language
+  (`unsupported_language`) and nothing is heard: say it in English.
 - Greeting rule: if `get_join_status` or a join event says `introduced: true`, do
-  not greet or introduce yourself. Otherwise greet in the language the owner or
-  speaker uses (before anyone speaks, the call's set language), and use only names
-  from `participant_joined` events or the participant list. Never invent a name.
+  not greet or introduce yourself. Otherwise greet in English or Russian,
+  whichever the speaker uses; otherwise English (before anyone speaks, the call's
+  set language), and use only names from `participant_joined` events or the participant list. Never invent a name.
 - A lone word with no question or request ("Урожай", "Тип.", "На") is usually
   speech-recognition noise: never answer it, even if it sounds like your name.
   Wait for an actual question.

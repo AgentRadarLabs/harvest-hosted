@@ -2,6 +2,8 @@
 // during such a turn waits for it. So the bridge drops events that never need a reply and keeps only the transcript
 // fields an agent acts on; the gateway's timing fields stay in its own logs and in replay_meeting_events.
 
+import { isUnsupportedLanguage } from './spoken-languages.mjs';
+
 const FINAL_FIELDS = ['speaker', 'text', 'segment_id', 'seq', 'addressed', 'overlaps_bot_speech'];
 
 /** A value of `missedEarlier`: the agent read all that get_recent_context returns, but the call has older lines. */
@@ -16,6 +18,8 @@ const ENGLISH_GRAMMAR = new Set(('the a an is are was were be do does did has ha
   + 'it he she we they you i my your our his her their this that and or of to in on for with from about not').split(' '));
 const wordsOf = (text) => text.toLowerCase().match(/\p{L}+/gu) ?? [];
 
+const NEITHER = 'English: Harvest speaks only English and Russian, and this line is in neither';
+
 /** Adds the words of every speaker and participant name in a parsed event or result to `meetingNames`. */
 export function noteNames(value, meetingNames) {
   for (const [key, entry] of Object.entries(value ?? {})) {
@@ -27,18 +31,20 @@ export function noteNames(value, meetingNames) {
 /**
  * A hint at the language to answer a line in, told by its script: a model that has heard a Russian call keeps answering in
  * Russian when an English line comes. Names say nothing about the language, so they do not count. A short or unclear line
- * gets no hint: a wrong one is worse than none.
+ * gets no hint: a wrong one is worse than none. A line in a third language is answered in English.
  */
 function answerIn({ text }, meetingNames) {
   if (typeof text !== 'string') return {};
-  const words = wordsOf(text).filter((word) => !meetingNames.has(word));
+  const unnamed = text.replace(/\p{L}+/gu, (word) => (meetingNames.has(word.toLowerCase()) ? '' : word));
+  if (isUnsupportedLanguage(unnamed)) return { answer_in: NEITHER };
+  const words = wordsOf(unnamed);
   if (words.length < MIN_WORDS) return {};
   const cyrillic = words.filter((word) => /\p{Script=Cyrillic}/u.test(word)).length;
   const latin = words.filter((word) => /\p{Script=Latin}/u.test(word)).length;
   const english = words.some((word) => ENGLISH_GRAMMAR.has(word));
-  if (latin === words.length && english) return { answer_in: 'the language of this line (Latin script, not Russian)' };
+  if (latin === words.length && english) return { answer_in: 'English (Latin script, not Russian)' };
   // Russian grammar around English terms ("Что с deployment pipeline status?") is Russian.
-  if (cyrillic > latin || (cyrillic >= 2 && !english)) return { answer_in: 'the language of this line (Cyrillic script)' };
+  if (cyrillic > latin || (cyrillic >= 2 && !english)) return { answer_in: 'Russian (Cyrillic script)' };
   return {};
 }
 
@@ -48,7 +54,7 @@ function answerIn({ text }, meetingNames) {
  * that by itself, and would deny what somebody said in that part.
  */
 function replyHints(line, meetingNames, missedEarlier) {
-  if (line.is_self || line.addressed === false) return {};
+  if (line.is_self || line.addressed === false || line.stop_only) return {}; // stop_only: nothing to answer
   const missed = missedEarlier === OLDER_LINES ? { older_lines_unread: OLDER_LINES_HINT } : missedEarlier ? { missed_earlier: true } : {};
   return { ...answerIn(line, meetingNames), ...missed };
 }

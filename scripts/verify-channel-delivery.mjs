@@ -137,7 +137,7 @@ try {
   await until(() => received.length === 11);
   assert.deepEqual(received[10], {
     content: JSON.stringify({ speaker: 'Anton', text: 'Сколько это стоит?', segment_id: 'seg-7', seq: 7, addressed: true,
-      answer_in: 'the language of this line (Cyrillic script)', missed_earlier: true }),
+      answer_in: 'Russian (Cyrillic script)', missed_earlier: true }),
     meta: { event: 'transcript_final', session_id: 'primary', seq: '7', is_self: 'false', reminder: 'Stay interactive.' },
   }, 'quiet events dropped and the final trimmed');
   // A reader's result hints at the language to answer in: only on people's final lines meant for the agent, and only when it is clear.
