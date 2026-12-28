@@ -549,7 +549,8 @@ While the meeting is live, run it continuously:
    chat, transcript, and `speech_terminal` events; ignore self speech as a
    trigger for another reply.
 3. If addressed, answer with one `speak`, then call the reader again. On
-   `timeout`, immediately call it again with the same cursors. On
+   `timeout`, call it again immediately. If the result has `next_call`, make
+   exactly that call; otherwise use the returned `next_event_id`. On
    `cursor_expired`, report the gap and resume from `next_event_id`.
 
 If the server does not expose `wait_secs`, use `next_utterance` (no partials)
@@ -571,7 +572,8 @@ Rules that matter more than anything else in this file:
   is how the agent stays present. Leave it only after `leave_meeting`, or when
   the user says to stop.
 - A `timeout` status is a normal result, not an error. Call the reader again
-  immediately with the same cursors.
+  immediately. If the result has `next_call`, make exactly that call; otherwise
+  use the returned `next_event_id`.
 - **A silent room for minutes, or an hour, is normal.** Empty waits never mean
   the meeting is over, however many come in a row. Keep waiting until a
   `meeting_lifecycle` event says the meeting ended, you call `leave_meeting`, or
