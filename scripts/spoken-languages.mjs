@@ -22,25 +22,34 @@ const CYRILLIC_LANGUAGE_WORDS = wordSets(
   'калі прывітанне дзякуй трэба якія вельмі зрабіць таксама няма',
 );
 
-/** Words of a Russian or English request about a foreign phrase ("переведи: hola a todos"). None is also Ukrainian or Belarusian. */
-const QUOTE_REQUEST_WORDS = new Set(('как что переведи переведите перевести перевод спроси спросите ответь ответьте скажите означает значит '
-  + 'translate translated translation say says said repeat means meaning pronounce spell reply answer').split(' '));
+/** Words of a Russian or English request about a foreign phrase ("переведи: hola a todos"). None is also Ukrainian or Belarusian, as "перевести" is. */
+const QUOTE_REQUEST_WORDS = new Set(('как что переведите спроси спросите ответь ответьте скажите означает значит '
+  + 'translate translated translation say says repeat means meaning pronounce spell reply answer').split(' '));
+
+/** A Russian or English request around a foreign quote: the person speaks a language Harvest does. */
+function asksAboutQuote(text) {
+  const words = text.match(/[\p{L}'’]+/gu) ?? [];
+  if (words.some((word) => QUOTE_REQUEST_WORDS.has(word.toLowerCase()))) return true;
+  // A few Russian words around a quote make it a Russian line. A capital may be a name ("Иван, hola a todos"): no sign.
+  return words.filter((word) => /\p{Script=Cyrillic}/u.test(word)).length < words.length / 2
+    && words.some((word) => /^(?=\p{Ll})\p{Script=Cyrillic}/u.test(word) || word === 'Переведи');
+}
+
+/** Whether a line somebody said is surely in a language Harvest does not speak. */
+export const isUnsupportedLanguage = (text) => !asksAboutQuote(text) && isUnsupportedSpeech(text);
 
 /**
- * Whether a line is surely in a language Harvest does not speak. When in doubt it is not: a false yes answers real English or
- * Russian with the notice and refuses the agent's own line, a false no only lets the agent answer.
+ * The same for a line Harvest is to say, where a foreign quote is no excuse: "Конечно, вот: <Persian>" is not said either.
+ * When in doubt it is not: a false yes answers real English or Russian with the notice and refuses the agent's own line, a
+ * false no only lets the agent answer.
  */
 // ponytail: scripts and distinctive words, no language model. Not caught: a line with fewer than three of the words above, a
 // language not listed there, and Bulgarian and Serbian, which read as Russian.
-export function isUnsupportedLanguage(text) {
+function isUnsupportedSpeech(text) {
   const letters = (text.match(/\p{L}/gu) ?? []).length;
   if (!letters) return false;
-  const written = text.match(/[\p{L}'’]+/gu) ?? [];
-  const words = written.map((word) => word.toLowerCase());
-  if (words.some((word) => QUOTE_REQUEST_WORDS.has(word))) return false;
+  const words = text.toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
   const cyrillic = words.filter((word) => /\p{Script=Cyrillic}/u.test(word)).length;
-  // A few Russian words around a foreign quote make it a Russian line. A capital may be a name ("Иван, hola a todos"): no sign.
-  if (cyrillic < words.length / 2 && written.some((word) => /^(?=\p{Ll})\p{Script=Cyrillic}/u.test(word))) return false;
   const known = (text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu) ?? []).length;
   if (known / letters < 0.5) return true;
   const english = words.filter((word) => ENGLISH_FUNCTION_WORDS.has(word.replace(/['’].*$/, ''))).length;
