@@ -24,12 +24,15 @@ const CYRILLIC_LANGUAGE_WORDS = wordSets(
 
 /** Words of a Russian or English request about a foreign phrase ("переведи: hola a todos"). None is also Ukrainian or Belarusian, as "перевести" is. */
 const QUOTE_REQUEST_WORDS = new Set(('как что переведите спроси спросите ответь ответьте скажите означает значит '
-  + 'translate translated translation say says repeat means meaning pronounce spell reply answer').split(' '));
+  + 'translate translated translation say says repeat mean means meaning pronounce spell reply answer').split(' '));
+
+/** "Переведи" alone is Ukrainian too ("move"); the Russian name of the target language makes it Russian. */
+const TRANSLATE_REQUEST = /(?<!\p{L})переведи(?!\p{L}).*(?<!\p{L})на (русский|английский)(?!\p{L})/isu;
 
 /** A Russian or English request around a foreign quote: the person speaks a language Harvest does. */
 function asksAboutQuote(text) {
   const words = text.match(/[\p{L}'’]+/gu) ?? [];
-  if (words.some((word) => QUOTE_REQUEST_WORDS.has(word.toLowerCase()))) return true;
+  if (TRANSLATE_REQUEST.test(text) || words.some((word) => QUOTE_REQUEST_WORDS.has(word.toLowerCase()))) return true;
   // A few Russian words around a quote make it a Russian line. A capital may be a name ("Иван, hola a todos"): no sign.
   return words.filter((word) => /\p{Script=Cyrillic}/u.test(word)).length < words.length / 2
     && words.some((word) => /^(?=\p{Ll})\p{Script=Cyrillic}/u.test(word) || word === 'Переведи');
