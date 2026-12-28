@@ -17,7 +17,7 @@ import { z } from 'zod';
 import { compactChannelEvent, noteNames, OLDER_LINES, withReplyHints } from './channel-events.mjs';
 import CORE from './core-tools.json' with { type: 'json' };
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
-import { fetchRelease, installRelease, installedRuntime, versionBelow } from './self-update.mjs';
+import { fetchRelease, installRelease, installedRuntime, releaseUrl, versionBelow } from './self-update.mjs';
 
 // Must equal package.json "version"; verify-auto-update.mjs fails otherwise.
 const CLIENT_VERSION = '0.3.0';
@@ -158,7 +158,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
       // A failed or cancelled call heard nothing, so it does not hold back pushes.
       if (result && !result.isError && !signal.aborted) readerSeenAt = Date.now();
     }
-    if (name === 'leave_meeting') {
+    if (name === 'leave_meeting' && hasLeft(result)) {
       await closeParticipantPage();
       meetingEnded();
     }
@@ -447,6 +447,16 @@ function isReplayed({ content, meta }) {
   try { return JSON.parse(content).type === 'meeting_lifecycle'; } catch { return false; }
 }
 
+/**
+ * False when the bot is still in the call: the leave was refused (leave_asked_by_participant), failed, or got no answer.
+ * no_session: the call was over already.
+ */
+function hasLeft(result) {
+  if (!result) return false;
+  const { status, reason } = resultData(result);
+  return reason === 'no_session' || !(result.isError || ['rejected', 'failed', 'not_owned'].includes(status));
+}
+
 function meetingEnded() {
   inMeeting = false;
   missedEarlier = true;
@@ -465,7 +475,7 @@ function meetingEnded() {
  */
 function updateBetweenCalls() {
   if (inMeeting || updated || updating) return updating;
-  const read = fetchRelease(new URL('/client/harvest-hosted.json', options.url), http1Fetch).then(
+  const read = fetchRelease(releaseUrl(options.url), http1Fetch).then(
     (latest) => { release = latest; return latest; },
     (error) => { log(`release check failed: ${error.message}`); return null; },
   );

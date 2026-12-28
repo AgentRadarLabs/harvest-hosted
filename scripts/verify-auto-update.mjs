@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { installedRuntime } from './self-update.mjs';
+import { installedRuntime, releaseUrl } from './self-update.mjs';
 
 const bundle = resolve(import.meta.dirname, 'channel-bridge.bundle.mjs');
 const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8'));
@@ -108,6 +108,14 @@ try {
   assert.equal(installedRuntime(resolve(linkedConfig, 'skills', 'harvest', 'channel-bridge.mjs'), { ...env, CLAUDE_CONFIG_DIR: realConfig }),
     'claude-code', 'linked bridge path, real config directory');
   assert.equal(installedRuntime(bundle, env), null, 'a copy outside the skill directories never updates itself');
+
+  // A gateway host has no website: its bridges asked it for the release and got a 404. Every other origin publishes its own.
+  for (const [mcp, manifestUrl] of [
+    ['https://gateway-staging.tryharvest.ai/mcp', 'https://tryharvest.ai/client/harvest-hosted.json'],
+    ['https://tryharvest.ai/mcp', 'https://tryharvest.ai/client/harvest-hosted.json'],
+    ['https://staging.tryharvest.ai/mcp', 'https://staging.tryharvest.ai/client/harvest-hosted.json'],
+    ['https://gateway.tryharvest.ai.example.com/mcp', 'https://gateway.tryharvest.ai.example.com/client/harvest-hosted.json'],
+  ]) assert.equal(releaseUrl(mcp).href, manifestUrl, mcp);
 
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
 

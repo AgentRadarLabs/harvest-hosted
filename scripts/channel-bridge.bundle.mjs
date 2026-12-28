@@ -32307,6 +32307,10 @@ function installedRuntime(bridgePath, env = process.env) {
   };
   return Object.keys(homes).find((runtime) => realPath(homes[runtime]) === directory) ?? null;
 }
+function releaseUrl(mcpUrl) {
+  const gateway = /^gateway[a-z0-9-]*\.tryharvest\.ai$/.test(new URL(mcpUrl).hostname);
+  return new URL("/client/harvest-hosted.json", gateway ? "https://tryharvest.ai" : mcpUrl);
+}
 async function fetchRelease(url2, fetchImpl) {
   const response = await fetchImpl(url2, { signal: AbortSignal.timeout(1e4) });
   if (!response.ok) throw new Error(`release manifest HTTP ${response.status}`);
@@ -32460,7 +32464,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
       readersInFlight -= 1;
       if (result && !result.isError && !signal.aborted) readerSeenAt = Date.now();
     }
-    if (name === "leave_meeting") {
+    if (name === "leave_meeting" && hasLeft(result)) {
       await closeParticipantPage();
       meetingEnded();
     }
@@ -32710,6 +32714,11 @@ function isReplayed({ content, meta: meta3 }) {
     return false;
   }
 }
+function hasLeft(result) {
+  if (!result) return false;
+  const { status, reason } = resultData(result);
+  return reason === "no_session" || !(result.isError || ["rejected", "failed", "not_owned"].includes(status));
+}
 function meetingEnded() {
   inMeeting = false;
   missedEarlier = true;
@@ -32722,7 +32731,7 @@ function meetingEnded() {
 }
 function updateBetweenCalls() {
   if (inMeeting || updated || updating) return updating;
-  const read = fetchRelease(new URL("/client/harvest-hosted.json", options.url), http1Fetch).then(
+  const read = fetchRelease(releaseUrl(options.url), http1Fetch).then(
     (latest) => {
       release = latest;
       return latest;

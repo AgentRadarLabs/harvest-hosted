@@ -13,6 +13,7 @@ const GRACE_MS = 1_000;
 const streams = new Map();
 const calls = [];
 let flagOn = true;
+let refuseLeave = false;
 let hold = false;
 let holdReader = false;
 let failReader = false;
@@ -43,6 +44,10 @@ const server = createServer(async (req, res) => {
     if (message.params.name === 'replay_meeting_events' && holdReader) await new Promise((done) => { releaseReader = done; });
     if (message.params.name === 'replay_meeting_events' && failReader) {
       reply({ isError: true, content: [{ type: 'text', text: '{"reason":"no_active_session"}' }] });
+      return;
+    }
+    if (message.params.name === 'leave_meeting' && refuseLeave) {
+      reply({ content: [{ type: 'text', text: '{"status":"rejected","reason":"leave_asked_by_participant"}' }] });
       return;
     }
     if (message.params.name !== 'turn_ended') { reply({ content: [{ type: 'text', text: '{}' }] }); return; }
@@ -197,13 +202,19 @@ try {
   assert.ok(!ended.result.isError);
   await until(() => calls.length === 4, 'flag-off call reached the gateway');
 
+  // A leave that Harvest refuses ends nothing: the bridge still tells it when a turn ends.
+  refuseLeave = true;
+  await client.callTool({ name: 'leave_meeting', arguments: {} });
+  await hook();
+  await until(() => calls.length === 5, 'turn_ended after a refused leave');
+
   // After the meeting ends nothing is forwarded again.
   streams.get('session-1').write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/claude/channel',
     params: { content: '{}', meta: { event: 'meeting_disconnected', session_id: 'primary' } } })}\n\n`);
   await until(() => pushed === 4, 'disconnect pushed');
   await hook();
   await pause(200);
-  assert.equal(calls.length, 4, 'no turn_ended after the meeting ended');
+  assert.equal(calls.length, 5, 'no turn_ended after the meeting ended');
   console.log(JSON.stringify({ status: 'PASS', forwarded: calls.map((call) => call.arguments), hook_ms_while_held: heldMs,
     model_invocations: 0 }));
 } finally {
