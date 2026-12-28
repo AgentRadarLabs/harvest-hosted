@@ -65,7 +65,7 @@ const server = createServer(async (request, response) => {
     const until = Date.now() + (call.holds === false ? 0 : wait * 1000);
     const expired = () => after > call.events.length;
     const wakes = () => call.events.some((event) => event.event_id > after && event.payload.addressed !== false);
-    while (Date.now() < until && !expired() && !wakes() && !call.ended && !request.destroyed) await delay(20);
+    while (Date.now() < until && !expired() && !wakes() && !call.ended && !response.destroyed) await delay(20);
     if (call.ended) return answer(409, { status: 'failed', reason: call.endedReason });
     const events = call.events.filter((event) => event.event_id > after);
     return answer(200, { status: 'ok', events, next_event_id: events.at(-1)?.event_id ?? call.events.length, ...(expired() ? { cursor_expired: true } : {}) });
