@@ -2,6 +2,7 @@
 
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseReply, runJsonl, runOnce } from './agent-process.mjs';
+import { LEAVE_ASKED } from './meeting-api.mjs';
 
 const WAIT_S = 25;
 // While an answer is due, look without `wait`: a new wait would tell Harvest that no answer comes.
@@ -35,6 +36,7 @@ export class MeetingLoop {
     this.dueSince = 0;      // an answer is due since then
     this.superseded = 0;    // refused replies in a row to the lines now pending
     this.crashes = 0;
+    this.leaving = null;    // the agent's own leave, on its way
     this.done = false;
     this.stopWaiting = new AbortController();
     this.output = Promise.resolve();
@@ -76,6 +78,21 @@ export class MeetingLoop {
     this.error = error;
     this.done = true;
     this.stopWaiting.abort();
+  }
+
+  /** The agent decided to leave. Returns Harvest's answer when it is still in the call because somebody there asked for it. */
+  async leave() {
+    this.leaving = this.api.leave();
+    const result = await this.leaving;
+    if (result.reason !== LEAVE_ASKED) { this.finish('the agent left'); return undefined; }
+    this.note(`(You are still in the call: ${result.asked_by ?? 'somebody there'} asked you to leave. ${result.guidance})`);
+    return result;
+  }
+
+  /** After the loop: how the bot left. Without an agent there is nobody to ask again. */
+  async left() {
+    const own = await this.leaving;
+    return own && own.reason !== LEAVE_ASKED ? own : this.api.leave({ insist: true });
   }
 
   take(event) {
@@ -127,10 +144,11 @@ export class MeetingLoop {
     if (this.done || run.abort.signal.aborted) return; // it finished just as the newer line came
     run.speaking = true;
     const { again } = await this.deliver(reply, run.replyTo);
+    const stays = reply.leave && await this.leave();
     this.run = null;
-    if (reply.leave) { this.finish('the agent left'); return; }
-    if (again) this.pending.unshift(...run.lines);
-    else this.superseded = 0;
+    if (this.done) return;
+    if (again || stays) this.pending.unshift(...run.lines);
+    if (!again) this.superseded = 0;
     if (this.pending.length) { this.dueSince = Date.now(); this.answerSoon(again ? SUPERSEDED_SETTLE_MS : SETTLE_MS); }
     else this.dueSince = 0;
   }
@@ -201,8 +219,11 @@ ${lines.map((line) => oneLine(line.type === 'chat' ? `Chat message: ${line.text}
   async carryOut({ type, text, reply_to: replyTo }) {
     if (this.done) return;
     let result;
-    if (type === 'leave') { this.finish('the agent left'); return; }
-    if (type === 'pass') result = await this.api.pass();
+    if (type === 'leave') {
+      const stays = await this.leave();
+      if (!stays) return;
+      result = { ...stays, status: 'failed' };
+    } else if (type === 'pass') result = await this.api.pass();
     else if (type === 'say' && typeof text === 'string' && text.trim()) result = this.report('say', text, await this.api.say(text, replyTo));
     else if (type === 'chat' && typeof text === 'string' && text.trim()) result = this.report('chat', text, await this.api.chat(text));
     else result = { status: 'failed', reason: 'type must be say, chat (both with text), pass or leave' };

@@ -100,6 +100,7 @@ let remoteReady;
 let reconnecting = false;
 let reconnects = 0;
 let releaseRead;
+let joinedOperation; // operation_id of the call this client joined last
 
 local.onerror = (error) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error.message}\n`);
@@ -158,7 +159,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
       // A failed or cancelled call heard nothing, so it does not hold back pushes.
       if (result && !result.isError && !signal.aborted) readerSeenAt = Date.now();
     }
-    if (name === 'leave_meeting' && hasLeft(result)) {
+    if (name === 'leave_meeting' && hasLeft(result, args?.operation_id)) {
       await closeParticipantPage();
       meetingEnded();
     }
@@ -167,6 +168,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     // already_exists: the body was in the call before this join, unless this process brought it there.
     if (resultData(result).status !== 'already_exists') missedEarlier = false;
     inMeeting = true;
+    joinedOperation = resultData(result).operation_id ?? resultData(result).session?.operation_id;
     noteNames({ agent: args?.identity, aliases: (args?.identity?.addressAliases ?? []).map((alias) => ({ name: alias })) }, meetingNames);
   }
   if (name === 'get_recent_context' && !result?.isError && args?.since_seq === undefined) {
@@ -449,12 +451,15 @@ function isReplayed({ content, meta }) {
 
 /**
  * False when the bot is still in the call: the leave was refused (leave_asked_by_participant), failed, or got no answer.
- * no_session: the call was over already.
+ * no_session, unknown_session: this client holds no call any more. (A wrong session_id during a call is wrong_session.)
+ * call_already_over: the call that the leave named is over. That is ours unless it named an earlier one.
  */
-function hasLeft(result) {
+function hasLeft(result, operation) {
   if (!result) return false;
   const { status, reason } = resultData(result);
-  return reason === 'no_session' || !(result.isError || ['rejected', 'failed', 'not_owned'].includes(status));
+  if (/^(no_session|unknown_session)\b/.test(reason)) return true;
+  if (reason === 'call_already_over') return !operation || operation === joinedOperation;
+  return !(result.isError || ['rejected', 'failed', 'not_owned'].includes(status));
 }
 
 function meetingEnded() {

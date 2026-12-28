@@ -13,7 +13,7 @@ const GRACE_MS = 1_000;
 const streams = new Map();
 const calls = [];
 let flagOn = true;
-let refuseLeave = false;
+let refuseLeave = null;
 let hold = false;
 let holdReader = false;
 let failReader = false;
@@ -47,9 +47,10 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (message.params.name === 'leave_meeting' && refuseLeave) {
-      reply({ content: [{ type: 'text', text: '{"status":"rejected","reason":"leave_asked_by_participant"}' }] });
+      reply({ isError: refuseLeave.status === 'failed', content: [{ type: 'text', text: JSON.stringify(refuseLeave) }] });
       return;
     }
+    if (message.params.name === 'join_meeting') { reply({ content: [{ type: 'text', text: '{"status":"accepted","operation_id":"op-2"}' }] }); return; }
     if (message.params.name !== 'turn_ended') { reply({ content: [{ type: 'text', text: '{}' }] }); return; }
     calls.push({ ...message.params, at: Date.now() });
     if (hold) await new Promise((done) => setTimeout(done, 2_000));
@@ -203,10 +204,35 @@ try {
   await until(() => calls.length === 4, 'flag-off call reached the gateway');
 
   // A leave that Harvest refuses ends nothing: the bridge still tells it when a turn ends.
-  refuseLeave = true;
+  refuseLeave = { status: 'rejected', reason: 'leave_asked_by_participant' };
   await client.callTool({ name: 'leave_meeting', arguments: {} });
   await hook();
   await until(() => calls.length === 5, 'turn_ended after a refused leave');
+  // Nor does one that names an earlier call, or a wrong session.
+  await client.callTool({ name: 'join_meeting', arguments: {} });
+  for (const [answer, args] of [[{ status: 'failed', reason: 'call_already_over' }, { operation_id: 'op-1' }],
+    [{ status: 'failed', reason: 'wrong_session' }, { session_id: 'other' }]]) {
+    refuseLeave = answer;
+    await client.callTool({ name: 'leave_meeting', arguments: args });
+    const before = calls.length;
+    emitFinal(9);
+    await hook();
+    await until(() => calls.length === before + 1, `turn_ended after ${answer.reason}`);
+  }
+  // These say that this client has no call any more.
+  for (const [reason, args] of [['unknown_session: primary', {}], ['call_already_over', {}], ['call_already_over', { operation_id: 'op-2' }]]) {
+    refuseLeave = null;
+    await client.callTool({ name: 'join_meeting', arguments: {} });
+    refuseLeave = { status: 'failed', reason };
+    await client.callTool({ name: 'leave_meeting', arguments: args });
+    const before = calls.length;
+    await hook();
+    await pause(200);
+    assert.equal(calls.length, before, `no turn_ended after ${reason}`);
+  }
+  await client.callTool({ name: 'join_meeting', arguments: {} });
+  const forwarded = calls.length;
+  pushed = 3;
 
   // After the meeting ends nothing is forwarded again.
   streams.get('session-1').write(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/claude/channel',
@@ -214,7 +240,7 @@ try {
   await until(() => pushed === 4, 'disconnect pushed');
   await hook();
   await pause(200);
-  assert.equal(calls.length, 5, 'no turn_ended after the meeting ended');
+  assert.equal(calls.length, forwarded, 'no turn_ended after the meeting ended');
   console.log(JSON.stringify({ status: 'PASS', forwarded: calls.map((call) => call.arguments), hook_ms_while_held: heldMs,
     model_invocations: 0 }));
 } finally {

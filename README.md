@@ -46,7 +46,9 @@ harvest meet https://meet.google.com/abc-defg-hij --agent "codex exec --skip-git
 
 `harvest meet` starts the command for every turn meant for the agent, with the
 call so far on its stdin, and speaks what it prints. A line `CHAT: ...` goes to
-the meeting chat, `PASS` says nothing, and `LEAVE` ends the call. Other commands
+the meeting chat, `PASS` says nothing, and `LEAVE` ends the call. When somebody in the call asks the
+agent to leave, the bot stays and the agent decides: its first `LEAVE` after that
+is asked again, once. Other commands
 that work this way: `claude -p`, `gemini`, `ollama run <model>`, `llm`. One that
 takes the prompt only as an argument, on macOS and Linux:
 `--agent 'my-agent --prompt "$(cat)"'`.

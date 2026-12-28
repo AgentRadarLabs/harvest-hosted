@@ -56,7 +56,7 @@ async function meet(options) {
   } finally {
     // Also after an error: a bot without its agent must not stay in the call.
     if (api.meeting.session_id) {
-      const { status, reason } = await api.leave();
+      const { status, reason } = await loop.left();
       left = status === 'left';
       log(left ? status : `could not leave, the bot may still be in the call: ${reason}. Run: harvest leave`);
     }

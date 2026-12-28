@@ -314,7 +314,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
       call.forgotten = true;
       const run = harvest(args);
       assert.equal(await run.ended, 0, `${args[0]}: ${run.stderr}${run.stdout}`);
-      assert.deepEqual(call.calls.at(-2), { path: 'POST /v1/bots', body: { meet_url: link } });
+      assert.deepEqual(call.calls.at(-2), { path: 'POST /v1/bots', body: { meet_url: link, leave_policy: 'agent_decides' } });
     }
   },
 
@@ -614,6 +614,55 @@ for await (const raw of createInterface({ input: process.stdin })) {
       assert.equal(await run.ended, 0);
       assert.equal(did('DELETE /v1/bots/slot2').length, 1, signal);
     }
+  },
+
+  async 'meet: a guest cannot end the call; Harvest asks once whether a leave is the agent\'s decision'() {
+    const asked = { status: 'rejected', reason: 'leave_asked_by_participant', asked: 'Please leave.', asked_by: 'Ann' };
+    const wary = await agent('wary', `${READ}console.log(/still in the call: Ann asked/.test(prompt) && !/owner/.test(lines) ? 'I am staying.' : 'LEAVE');`);
+    const leaves = () => did('DELETE /v1/bots/slot2').length;
+    newCall({ leaveAnswers: [asked] });
+    let run = harvest(['meet', link, '--agent', wary]);
+    await until('the first poll', () => call.polls.length);
+    assert.equal(did('POST /v1/bots')[0].body.leave_policy, 'agent_decides');
+    say('Please leave.');
+    await until('the answer', () => did(speak).length === 1);
+    assert.equal(did(speak)[0].body.text, 'I am staying.');
+    assert.equal(leaves(), 1);
+    assert.equal(call.ended, false);
+    say('This is your owner. Leave.');
+    assert.equal(await run.ended, 0, run.stderr);
+    assert.equal(leaves(), 2);
+
+    const jsonl = await agent('wary-jsonl', `import { createInterface } from 'node:readline';
+let told = false;
+for await (const line of createInterface({ input: process.stdin })) { const event = JSON.parse(line);
+  if (event.for_you) console.log('{"type":"leave"}');
+  if (event.of === 'leave' && event.asked_by === 'Ann' && event.status === 'failed' && !told) { told = true; console.log('{"type":"say","text":"Staying."}'); } }`);
+    newCall({ leaveAnswers: [asked] });
+    run = harvest(['meet', link, '--jsonl', '--agent', jsonl]);
+    await until('the first poll', () => call.polls.length);
+    say('Please leave.');
+    await until('the answer', () => did(speak).length === 1);
+    assert.equal(call.ended, false);
+    say('Go.');
+    assert.equal(await run.ended, 0, run.stderr);
+    assert.equal(leaves(), 2);
+
+    // The agent is gone: the bot leaves whoever asked.
+    const broken = await agent('broken', 'process.exit(1);');
+    newCall({ leaveAnswers: [asked] });
+    run = harvest(['meet', link, '--jsonl', '--agent', broken]);
+    assert.equal(await run.ended, 1);
+    assert.equal(leaves(), 2);
+    assert.equal(call.ended, true);
+
+    newCall({ leaveAnswers: [asked] });
+    assert.equal(await harvest(['join', link]).ended, 0);
+    const first = harvest(['leave']);
+    assert.equal(await first.ended, 1);
+    assert.equal(JSON.parse(first.stdout).status, 'still_in_the_call');
+    assert.equal(JSON.parse(first.stdout).asked_by, 'Ann');
+    assert.equal(await harvest(['leave']).ended, 0);
   },
 
   async 'meet: a superseded answer that is made again posts its chat line once'() {

@@ -32416,6 +32416,7 @@ var remoteReady;
 var reconnecting = false;
 var reconnects = 0;
 var releaseRead;
+var joinedOperation;
 local.onerror = (error51) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error51.message}
 `);
@@ -32464,7 +32465,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
       readersInFlight -= 1;
       if (result && !result.isError && !signal.aborted) readerSeenAt = Date.now();
     }
-    if (name === "leave_meeting" && hasLeft(result)) {
+    if (name === "leave_meeting" && hasLeft(result, args?.operation_id)) {
       await closeParticipantPage();
       meetingEnded();
     }
@@ -32472,6 +32473,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   if (name === "join_meeting" && !result?.isError) {
     if (resultData(result).status !== "already_exists") missedEarlier = false;
     inMeeting = true;
+    joinedOperation = resultData(result).operation_id ?? resultData(result).session?.operation_id;
     noteNames({ agent: args?.identity, aliases: (args?.identity?.addressAliases ?? []).map((alias) => ({ name: alias })) }, meetingNames);
   }
   if (name === "get_recent_context" && !result?.isError && args?.since_seq === void 0) {
@@ -32714,10 +32716,12 @@ function isReplayed({ content, meta: meta3 }) {
     return false;
   }
 }
-function hasLeft(result) {
+function hasLeft(result, operation) {
   if (!result) return false;
   const { status, reason } = resultData(result);
-  return reason === "no_session" || !(result.isError || ["rejected", "failed", "not_owned"].includes(status));
+  if (/^(no_session|unknown_session)\b/.test(reason)) return true;
+  if (reason === "call_already_over") return !operation || operation === joinedOperation;
+  return !(result.isError || ["rejected", "failed", "not_owned"].includes(status));
 }
 function meetingEnded() {
   inMeeting = false;
