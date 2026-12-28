@@ -22,6 +22,10 @@ const CYRILLIC_LANGUAGE_WORDS = wordSets(
   'калі прывітанне дзякуй трэба якія вельмі зрабіць таксама няма',
 );
 
+/** Words of a Russian or English request about a foreign phrase ("переведи: hola a todos"). None is also Ukrainian or Belarusian. */
+const QUOTE_REQUEST_WORDS = new Set(('как что переведи переведите перевести перевод спроси спросите ответь ответьте скажите означает значит '
+  + 'translate translated translation say says said repeat means meaning pronounce spell reply answer').split(' '));
+
 /**
  * Whether a line is surely in a language Harvest does not speak. When in doubt it is not: a false yes answers real English or
  * Russian with the notice and refuses the agent's own line, a false no only lets the agent answer.
@@ -31,12 +35,15 @@ const CYRILLIC_LANGUAGE_WORDS = wordSets(
 export function isUnsupportedLanguage(text) {
   const letters = (text.match(/\p{L}/gu) ?? []).length;
   if (!letters) return false;
+  const written = text.match(/[\p{L}'’]+/gu) ?? [];
+  const words = written.map((word) => word.toLowerCase());
+  if (words.some((word) => QUOTE_REQUEST_WORDS.has(word))) return false;
+  const cyrillic = words.filter((word) => /\p{Script=Cyrillic}/u.test(word)).length;
+  // A few Russian words around a foreign quote make it a Russian line. A capital may be a name ("Иван, hola a todos"): no sign.
+  if (cyrillic < words.length / 2 && written.some((word) => /^(?=\p{Ll})\p{Script=Cyrillic}/u.test(word))) return false;
   const known = (text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu) ?? []).length;
   if (known / letters < 0.5) return true;
-  const words = text.toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
   const english = words.filter((word) => ENGLISH_FUNCTION_WORDS.has(word.replace(/['’].*$/, ''))).length;
-  // A Russian sentence may quote another language: the words around the quote decide.
-  const cyrillic = words.filter((word) => /\p{Script=Cyrillic}/u.test(word)).length;
   return (cyrillic >= words.length / 2 ? CYRILLIC_LANGUAGE_WORDS : LATIN_LANGUAGE_WORDS).some((distinctive) => {
     const hits = words.filter((word) => distinctive.has(word));
     return new Set(hits).size >= 3 && hits.length / words.length >= 0.2 && hits.length > 3 * english;
