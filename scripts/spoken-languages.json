@@ -17,7 +17,10 @@
     "नमस्ते सभी",
     "大家好",
     "안녕하세요",
-    "こんにちは"
+    "こんにちは",
+    "Харвест, hola a todos, gracias por venir, muy bueno",
+    "Иван, می‌توانی بگویی بودجه پروژه چقدر است؟",
+    "Скажи, що ми вирішили щодо бюджету, дуже дякую"
   ],
   "supported_or_unsure": [
     "Hi, everyone. Can you give me a short summary of what we decided about the budget last week?",
@@ -51,6 +54,13 @@
     "Бюджет на пілот сорок две тисячі доларів, а запуск в марте.",
     "Задачу заведи ў лініяр і назначыць навадыма.",
     "Was ist das Budget für das Projekt?",
-    "Який у нас бюджет на цей квартал?"
+    "Який у нас бюджет на цей квартал?",
+    "Harvest, переведи: hola a todos, gracias por venir, muy bueno",
+    "Переведи: hola a todos, gracias por venir, muy bueno",
+    "Harvest, translate: hola a todos, gracias por venir, muy bueno",
+    "Harvest, а что такое hola a todos, gracias por venir, muy bueno?",
+    "Harvest, по-испански: hola a todos, gracias por venir, muy bueno",
+    "Переведите: سلام به همه، می‌توانی بگویی بودجه چقدر است؟",
+    "Как перевести «дякую, немає, тиждень»?"
   ]
 }
