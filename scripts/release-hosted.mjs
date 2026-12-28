@@ -40,8 +40,8 @@ try {
   const edit = (file, change) => writeFileSync(resolve(staged, file), change(readFileSync(resolve(staged, file), 'utf8')));
   edit('package.json', (text) => text.replace(/"version": "[^"]+"/, `"version": "${version}"`));
   edit('plugin.json', (text) => text.replace(/"version": "[^"]+"/, `"version": "${version}"`));
-  edit('README.md', pinReadme);
-  edit('skills/harvest/SKILL.md', (text) => text.replaceAll(/harvest-hosted\/\d+\.\d+\.\d+/g, `harvest-hosted/${version}`));
+  edit('README.md', pinTarball);
+  edit('skills/harvest/SKILL.md', (text) => pinTarball(text).replaceAll(/harvest-hosted\/\d+\.\d+\.\d+/g, `harvest-hosted/${version}`));
   await buildBridge({ version, outfile: resolve(staged, 'scripts', 'channel-bridge.bundle.mjs'),
     readSource: (file) => tracked(file).toString('utf8') });
 
@@ -65,13 +65,13 @@ try {
 
   releases.releases[version] = record;
   writeFileSync(releasesPath, `${JSON.stringify(releases, null, 2)}\n`);
-  writeFileSync(resolve(root, 'README.md'), pinReadme(readFileSync(resolve(root, 'README.md'), 'utf8')));
+  writeFileSync(resolve(root, 'README.md'), pinTarball(readFileSync(resolve(root, 'README.md'), 'utf8')));
   console.log(JSON.stringify({ version, out, ...record }, null, 2));
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }
 
-function pinReadme(text) {
+function pinTarball(text) {
   return text.replaceAll(/https:\/\/tryharvest\.ai\/client[-/]harvest-hosted-\d+\.\d+\.\d+\.tgz/g, tarballUrl);
 }
 

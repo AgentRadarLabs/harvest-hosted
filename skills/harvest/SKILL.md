@@ -584,6 +584,23 @@ Rules that matter more than anything else in this file:
 - Call `get_recent_context` once with `limit: 50` at the start to see what was
   said before the agent joined.
 
+## Without MCP tools: the `harvest` commands
+
+Use these only when this runtime cannot load the Harvest MCP server. They need
+Node.js 18 or newer and the same saved credential.
+`npm install -g https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz` installs
+`harvest`; `harvest help` lists everything.
+
+- **You run shell commands yourself:** `harvest join <link>`, then loop:
+  `harvest events --wait 50` prints one JSON object per line. Answer a line with
+  `for_you: true` with `harvest say "<reply>"`, or run `harvest pass` when it
+  needs no answer, then read events again at once. `not_heard` from `say` means
+  what "When `speak` is refused" says. `chat` posts a message, `leave` ends the
+  call, and `{"type":"ended"}` means it is over.
+- **You are started per question** (a command that reads a prompt and prints an
+  answer): your owner runs `harvest meet <link> --agent "<your command>"`. The
+  prompt it gives you has the rules; print only what is to be spoken.
+
 ## Answering fast
 
 Latency is the product. A correct answer fifteen seconds late is experienced as
