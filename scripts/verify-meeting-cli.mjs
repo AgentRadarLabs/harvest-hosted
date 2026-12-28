@@ -320,8 +320,10 @@ for await (const raw of createInterface({ input: process.stdin })) {
     await until('the first poll', () => call.polls.length);
     call.outage = 1;
     call.noSession = 5;
+    push('participant_joined', { name: 'Bob', participant_id: 'p2' }); // ends the wait that is open now
+    await until('the last no_session', () => call.noSession === 0, 25_000);
     say('Still there?');
-    await until('the answer after it', () => did(speak).length === 1, 25_000);
+    await until('the answer after it', () => did(speak).length === 1);
     call.ended = true;
     assert.equal(await run.ended, 0, run.stderr);
 
@@ -365,11 +367,12 @@ for await (const raw of createInterface({ input: process.stdin })) {
   async 'a success that was asked for before the last 5xx does not make the call sure again'() {
     newCall({ speakAnswers: [{ http: 502, error: 'upstream_unavailable' }] });
     assert.equal(await harvest(['join', link]).ended, 0);
-    const held = harvest(['events', '--wait', '4']);
+    const held = harvest(['events', '--wait', '30']);
     await until('the wait', () => call.polls.length);
     assert.equal(await harvest(['say', 'Hi.']).ended, 1);
-    assert.equal(call.polls.length, 1, 'the wait was still open');
+    push('participant_joined', { name: 'Bob', participant_id: 'p2' });
     assert.equal(await held.ended, 0, held.stderr);
+    assert.equal(call.polls.length, 1, 'the same wait, open since before the 502');
     call.noSession = 4;
     assert.equal(await harvest(['leave']).ended, 0);
     assert.ok(call.ended, 'the bot really left');
