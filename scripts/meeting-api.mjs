@@ -10,13 +10,14 @@ const DEFAULT_API = 'https://gateway.tryharvest.ai/v1';
 const REQUEST_TIMEOUT_MS = 100_000; // longer than a line takes to play, and than the longest wait (50 s)
 const JOIN_POLL_MS = 3_000;
 const JOIN_MAX_MS = 20 * 60_000; // a waiting room or a queue can hold the agent; the server ends its own wait sooner
+const CREATE_GIVE_UP_MS = 60_000;
 const JOIN_FAILED = new Set(['rejected', 'bot_blocked', 'admission_timeout', 'join_failed', 'disconnected', 'cancelled', 'failed', 'not_admitted']);
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 20_000;
 const GIVE_UP_MS = 5 * 60_000;
 // A gateway restart can answer no_active_session for a moment while it takes the running bodies back.
 // no_session: the call is over and its slot is free again. After a 5xx, no answer, or with session_replaced it can also mean
-// that Harvest lost track of a bot that is still in the room, so then it is not taken for the end.
+// that Harvest lost track of a bot that is still in the room, so then neither answer is taken for the end.
 const ENDED = new Set(['no_active_session', 'no_session']);
 const ENDED_ANSWERS = 3;
 const LOST_AFTER_MS = 30_000;
@@ -28,11 +29,14 @@ const LEAVE_GIVE_UP_MS = 60_000;
 // The gateway refuses a speak over 280 characters.
 const MAX_SPEAK_CHARS = 270;
 const MAX_RETRY_AFTER_MS = 5_000;
-const RENAME_TRIES = 5;
-const RENAME_RETRY_MS = 20;
+// Windows refuses to read or replace a file for a moment while another process (or a virus scanner) has it open.
+const FILE_BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const FILE_RETRY_MS = [20, 40, 80, 160, 320, 640];
 const NOT_HEARD = new Set(['failed', 'rejected']);
 
 const statePath = () => resolve(dirname(configPath()), 'meeting.json');
+// In its own file: a command that moves the cursor at the same time cannot write an old value over it.
+const unsurePath = () => resolve(dirname(configPath()), 'meeting-unsure.json');
 
 /** A refusal the user must read (a bad key, no minutes left, no free bot): retrying does not help. */
 export class HarvestError extends Error {}
@@ -42,20 +46,24 @@ export class MeetingApi {
     this.api = httpsOnly(api);
     this.token = readToken();
     this.client = `harvest-cli/${version}`;
-    this.meeting = meeting; // { session_id, url, started, after, unsure: see watched(), ended, lost }
+    this.meeting = meeting; // { session_id, url, started, after, ended }; in memory only: unsure (see watched()), lost
   }
 
   /** The meeting an earlier `join` or `meet` saved for this user. */
   static saved(options) {
     let meeting;
-    try { meeting = JSON.parse(readFileSync(statePath(), 'utf8')); } catch { throw new HarvestError('No meeting. Run `harvest join <meeting link>` first.'); }
+    try { meeting = readState(statePath()); } catch { throw new HarvestError('No meeting. Run `harvest join <meeting link>` first.'); }
     return new MeetingApi({ ...options, api: options.api ?? meeting.api, meeting });
   }
 
   /** The saved meeting, while it is still this one: another command may have left it or joined the next one. */
   stored() {
+    return this.mine(statePath());
+  }
+
+  mine(path) {
     try {
-      const saved = JSON.parse(readFileSync(statePath(), 'utf8'));
+      const saved = readState(path);
       return saved.started === this.meeting.started ? saved : undefined;
     } catch { return undefined; }
   }
@@ -64,7 +72,12 @@ export class MeetingApi {
   update(fields) {
     Object.assign(this.meeting, fields);
     const saved = this.stored();
-    if (saved) writeState({ ...saved, ...fields });
+    if (saved && Object.entries(fields).some(([key, value]) => saved[key] !== value)) this.write(statePath(), { ...saved, ...fields });
+  }
+
+  /** The call goes on without the file; only the next command misses what it would have said. */
+  write(path, state) {
+    try { writeState(path, state); } catch (error) { warnUnsaved(error); }
   }
 
   /** The events up to here were handed on. */
@@ -99,7 +112,7 @@ export class MeetingApi {
     const answer = await this.watched(method, path(), body, signal);
     if (answer.body.reason !== 'slot_busy') return answer;
     const back = await this.watched('POST', '/bots', { meet_url: this.meeting.url }, signal);
-    if (isPassing(back)) return back;
+    if (isPassing(back) || isRefused(back)) return back;
     if (!back.ok || !back.body.bot_id) return answer;
     // A join that waited in the queue had a queue id until now.
     if (back.body.bot_id !== this.meeting.session_id) this.update({ session_id: back.body.bot_id });
@@ -113,22 +126,27 @@ export class MeetingApi {
   async watched(method, path, body, signal) {
     const asked = Date.now();
     const answer = await this.request(method, path, body, signal);
-    if (answer.status === 0 || answer.status >= 500 || answer.body.session_replaced === true) this.update({ unsure: Date.now() });
-    else if (answer.ok && this.unsure() && asked > this.unsure()) this.update({ unsure: 0 });
+    if (answer.status === 0 || answer.status >= 500 || answer.body.session_replaced === true || isRestarting(answer)) this.setUnsure(Date.now());
+    else if (answer.ok && this.unsure() && asked > this.unsure()) this.setUnsure(0);
     return answer;
+  }
+
+  setUnsure(unsure) {
+    this.meeting.unsure = unsure;
+    if (this.stored()) this.write(unsurePath(), { started: this.meeting.started, unsure });
   }
 
   /** Another command of the same call may have seen it. */
   unsure() {
-    return Math.max(this.meeting.unsure ?? 0, this.stored()?.unsure ?? 0);
+    return Math.max(this.meeting.unsure ?? 0, this.mine(unsurePath())?.unsure ?? 0);
   }
 
   /** Counts an answer that says there is no call: 'ended', 'lost' (while unsure, for half a minute), or undefined: ask again. */
-  overAfter(seen, { reason, retry_after_s: joining }) {
+  overAfter(seen, { retry_after_s: joining }) {
     seen.count = (seen.count ?? 0) + 1;
     seen.since ??= Date.now();
     // With retry_after_s the bot of this key is still joining, on another connection.
-    if (reason === 'no_session' && (joining || this.unsure())) return Date.now() - seen.since >= LOST_AFTER_MS ? 'lost' : undefined;
+    if (joining || this.unsure()) return Date.now() - seen.since >= LOST_AFTER_MS ? 'lost' : undefined;
     return seen.count >= ENDED_ANSWERS ? 'ended' : undefined;
   }
 
@@ -138,13 +156,12 @@ export class MeetingApi {
 
   /** Joins and waits until the agent is in the call. Returns true when its bot was in this call already. */
   async join(url, { name, context, language }, { onState = () => {}, signal } = {}) {
-    const created = await this.request('POST', '/bots', { meet_url: url, ...(name ? { bot_name: name } : {}),
-      ...(context ? { context } : {}), ...(language ? { language } : {}) });
+    const created = await this.create({ meet_url: url, ...(name ? { bot_name: name } : {}),
+      ...(context ? { context } : {}), ...(language ? { language } : {}) }, signal);
     const id = created.body.bot_id;
-    if (!created.ok || !id) throw new HarvestError(`Could not join: ${explain(created)}`);
     const started = Date.now();
     this.meeting = { session_id: id, url, started, after: 0 };
-    writeState({ ...this.meeting, api: this.api });
+    this.write(statePath(), { ...this.meeting, api: this.api });
     let gone = {};
     for (let last = ''; ;) {
       if (signal?.aborted) throw signal.reason;
@@ -159,9 +176,31 @@ export class MeetingApi {
         const over = answer.body.retry_after_s ? undefined : this.overAfter(gone, answer.body);
         if (over === 'lost') { this.meeting.lost = true; throw new HarvestError(LOST); }
         if (over) { this.update({ ended: true }); throw new HarvestError('Could not join: the call ended'); }
-      } else if (answer.ok) gone = {};
+      } else if (isRefused(answer)) throw new HarvestError(`Could not join: ${explain(answer)}`);
+      else if (answer.ok) gone = {};
       last = state || last;
       await delay(JOIN_POLL_MS);
+    }
+  }
+
+  /** Sends the bot. An answer that got lost may have sent it: the same join again returns that bot, not a second one. */
+  async create(body, signal) {
+    const started = Date.now();
+    let maybeSent = false;
+    for (let failures = 0; ; failures += 1) {
+      const answer = await this.request('POST', '/bots', body);
+      if (answer.ok && answer.body.bot_id) return answer;
+      // A refusal has a status of its own; an outage has none.
+      maybeSent ||= (answer.status === 0 || answer.status >= 500) && !answer.body.status;
+      const wait = answer.retryAfter * 1000 || Math.min(RETRY_BASE_MS * 2 ** failures, RETRY_MAX_MS);
+      // slot_busy after a lost answer: that bot is on its way in.
+      const again = isPassing(answer) || (maybeSent && answer.body.reason === 'slot_busy');
+      if (again && !signal?.aborted && Date.now() - started + wait <= CREATE_GIVE_UP_MS) {
+        await delay(wait, undefined, { signal }).catch(() => {}); // stopped: said below
+        if (!signal?.aborted) continue;
+      }
+      throw new HarvestError(`Could not join: ${explain(answer)}${maybeSent
+        ? '. The bot may be in the call: run the same command again to take it back, or remove it there' : ''}`);
     }
   }
 
@@ -245,6 +284,7 @@ export class MeetingApi {
     const gone = {};
     for (let failures = 0; ; failures += 1) {
       const answer = await this.callRequest('DELETE', () => `/bots/${this.meeting.session_id}`);
+      if (answer.body.status === 'not_owned') return { status: 'failed', reason: 'this bot was not started by you, so it stays in the call' };
       if (answer.ok) break;
       if (ENDED.has(answer.body.reason)) {
         const over = this.meeting.ended ? 'ended' : this.meeting.lost ? 'lost' : this.overAfter(gone, answer.body);
@@ -257,7 +297,9 @@ export class MeetingApi {
       if (!isPassing(answer) || Date.now() - started + wait > LEAVE_GIVE_UP_MS) return { status: 'failed', reason: explain(answer) };
       await delay(wait);
     }
-    if (this.stored()) rmSync(statePath(), { force: true });
+    try {
+      if (this.stored()) for (const path of [statePath(), unsurePath()]) rmSync(path, { force: true });
+    } catch (error) { warnUnsaved(error); }
     return { status: 'left' };
   }
 }
@@ -296,23 +338,42 @@ export function speakParts(text, max = MAX_SPEAK_CHARS) {
 }
 
 /** No answer, too many requests or an outage: the same request can work later. */
-function isPassing({ status }) {
-  return status === 0 || status === 429 || status >= 500;
+function isPassing(answer) {
+  return answer.status === 0 || answer.status === 429 || answer.status >= 500 || isRestarting(answer);
+}
+
+/** The gateway goes down and hands its calls to the next one; it does not do what was asked. */
+function isRestarting({ body }) {
+  return body.reason === 'gateway_restarting';
+}
+
+/** Asking again gives the same answer. */
+function isRefused({ status, body }) {
+  return [402, 404, 426].includes(status) || body.reason === 'busy_single_session';
+}
+
+function readState(path) {
+  return whenFree(() => JSON.parse(readFileSync(path, 'utf8')));
 }
 
 /** Whole or not at all: a command that reads it meanwhile must not find half a file. */
-function writeState(state) {
-  const path = statePath();
+function writeState(path, state) {
   const temp = `${path}.${process.pid}.tmp`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(temp, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-  for (let tries = 1; ; tries += 1) {
-    try { renameSync(temp, path); return; } catch (error) {
-      // Windows refuses it while another process has the file open.
-      if (tries === RENAME_TRIES || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) { rmSync(temp, { force: true }); throw error; }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_RETRY_MS);
-    }
+  try { whenFree(() => renameSync(temp, path)); } catch (error) { rmSync(temp, { force: true }); throw error; }
+}
+
+function warnUnsaved(error) {
+  process.stderr.write(`harvest: could not save the meeting: ${error.message}\n`);
+}
+
+function whenFree(run) {
+  for (const ms of process.platform === 'win32' ? FILE_RETRY_MS : []) {
+    try { return run(); } catch (error) { if (!FILE_BUSY.has(error.code)) throw error; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   }
+  return run();
 }
 
 function explain({ status, body }) {

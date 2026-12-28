@@ -97,7 +97,9 @@ async function chat(options) {
 }
 
 async function pass(options) {
-  return print(await MeetingApi.saved(options).pass());
+  const result = await MeetingApi.saved(options).pass();
+  print(result);
+  return result.status === 'passed' ? 0 : 1;
 }
 
 async function leave(options) {

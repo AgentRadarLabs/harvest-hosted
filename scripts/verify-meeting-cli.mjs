@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -20,7 +20,7 @@ const quoted = (path) => `"${path}"`;
 /** One fake call. `speakAnswers` are returned by the next speaks; without one a speak completes. */
 let call;
 function newCall(overrides = {}) {
-  call = { events: [], calls: [], polls: [], state: 'active', ended: false, endedReason: 'no_session', botId: 'slot2', speakAnswers: [], outage: 0, noSession: 0, leaveAnswers: [], pollAnswers: [], rejoinAnswers: [], ...overrides };
+  call = { events: [], calls: [], polls: [], state: 'active', ended: false, endedReason: 'no_session', botId: 'slot2', speakAnswers: [], outage: 0, noSession: 0, leaveAnswers: [], pollAnswers: [], createAnswers: [], rejoinAnswers: [], ...overrides };
 }
 const say = (text, extra = {}) => push('transcript_final', { text, speaker: 'Ann', addressed: true, segment_id: `s${call.events.length + 1}`, ...extra });
 const push = (event, payload) => { call.events.push({ event_id: call.events.length + 1, event, ts: Date.now(), payload }); };
@@ -38,7 +38,9 @@ const server = createServer(async (request, response) => {
   call.calls.push({ path, body });
   // An HTTP status, a refusal's fields, or 0: the connection breaks.
   const scripted = (next) => next === 0 ? response.destroy() : typeof next === 'number' ? answer(next, { error: 'upstream_unavailable' })
-    : answer(409, { status: 'failed', ...next });
+    : answer(next.http ?? 409, { status: 'failed', ...next });
+  if (path === 'POST /v1/bots' && call.createAnswers.length) return scripted(call.createAnswers.shift());
+  if (path === 'DELETE /v1/bots/slot2' && call.leaveAnswers.length) return scripted(call.leaveAnswers.shift());
   if (path === 'POST /v1/bots' && did(path).length > 1 && call.rejoinAnswers.length) return scripted(call.rejoinAnswers.shift());
   if (path === 'GET /v1/bots/slot2' && call.pollAnswers.length) return scripted(call.pollAnswers.shift());
   if (path === 'POST /v1/bots') call.forgotten = false;
@@ -47,11 +49,9 @@ const server = createServer(async (request, response) => {
   if (path === `GET /v1/bots/${call.botId}`) return answer(200, { state: call.state });
   if (call.noSession && !call.outage && !call.drops && / \/v1\/(sessions|bots)\/slot2/.test(path) && call.state === 'active' && !path.startsWith('GET /v1/bots')) {
     call.noSession -= 1;
-    return answer(409, { status: 'failed', reason: 'no_session', message: 'This client has no meeting body.', ...(call.replaced ? { session_replaced: true } : {}) });
+    return answer(409, { status: 'failed', reason: call.noSessionReason ?? 'no_session', message: 'This client has no meeting body.', ...(call.replaced ? { session_replaced: true } : {}) });
   }
   if (path === 'DELETE /v1/bots/slot2') {
-    const refused = call.leaveAnswers.shift();
-    if (refused) return answer(refused, { status: 'failed', reason: 'refused_for_the_test' });
     if (call.ended) return answer(409, { status: 'failed', reason: call.endedReason });
     call.ended = true; return answer(200, { status: 'completed' }); }
   if (path === 'GET /v1/sessions/slot2/events') {
@@ -296,6 +296,11 @@ for await (const raw of createInterface({ input: process.stdin })) {
     assert.deepEqual(JSON.parse(refused.stdout), { status: 'not_heard', reason: 'floor_timeout', heard: '' });
     assert.equal(await harvest(['chat', 'a link']).ended, 0);
     assert.equal(await harvest(['pass']).ended, 0);
+    call.noSession = 1;
+    assert.equal(await harvest(['pass']).ended, 1, 'a pass that was refused is an error');
+    const { mtimeMs } = await stat(join(temp, 'meeting.json'));
+    assert.equal(await harvest(['events', '--wait', '0']).ended, 0);
+    assert.equal((await stat(join(temp, 'meeting.json'))).mtimeMs, mtimeMs, 'nothing new, so nothing is written');
     assert.equal(await harvest(['leave']).ended, 0);
     const after = harvest(['say', 'x']);
     assert.equal(await after.ended, 1);
@@ -345,7 +350,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
   },
 
   async 'no_session from a replaced session, or after no answer at all, is not the end'() {
-    for (const lost of [{ replaced: true }, { drops: 1 }]) {
+    for (const lost of [{ replaced: true }, { drops: 1 }, { drops: 1, noSessionReason: 'no_active_session' }]) {
       newCall();
       assert.equal(await harvest(['join', link]).ended, 0);
       Object.assign(call, lost, { noSession: 4 });
@@ -354,8 +359,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
       assert.equal(events.stdout, '', JSON.stringify(lost));
       assert.equal(call.noSession, 0);
     }
-    call.replaced = true;
-    call.noSession = Infinity;
+    Object.assign(call, { replaced: true, noSession: Infinity, noSessionReason: undefined });
     const leave = harvest(['leave']);
     assert.equal(await leave.ended, 1);
     assert.match(JSON.parse(leave.stdout).reason, /may still be in the call/);
@@ -388,6 +392,72 @@ for await (const raw of createInterface({ input: process.stdin })) {
       assert.equal(call.rejoinAnswers.length, 0);
     }
     assert.ok(call.ended, 'the bot really left');
+  },
+
+  async 'join: a lost answer is asked for again, and a bot that may have been sent is named'() {
+    newCall({ createAnswers: [0, 502, { reason: 'slot_busy', retry_after_s: 100 }] });
+    const run = harvest(['join', link]);
+    assert.equal(await run.ended, 0, run.stderr);
+    assert.equal(did('POST /v1/bots').length, 4);
+    newCall({ createAnswers: Array(30).fill(502) });
+    const failed = harvest(['join', link]);
+    assert.equal(await failed.ended, 1);
+    assert.match(failed.stderr, /^harvest: Could not join: .*may be in the call/);
+    assert.ok(did('POST /v1/bots').length > 4);
+    newCall({ createAnswers: [{ reason: 'slot_busy' }] });
+    const refused = harvest(['join', link]);
+    assert.equal(await refused.ended, 1);
+    assert.doesNotMatch(refused.stderr, /may be in the call/, 'no answer was lost');
+  },
+
+  async 'join: a refusal that stays is said at once'() {
+    const busy = { reason: 'busy_single_session', guidance: 'in another meeting' };
+    for (const answers of [{ pollAnswers: [{ http: 402, message: 'pay' }] }, { pollAnswers: [{ http: 404 }] }, { pollAnswers: [{ http: 426 }] },
+      { pollAnswers: [{ reason: 'slot_busy' }], rejoinAnswers: [busy] }]) {
+      newCall(answers);
+      const run = harvest(['join', link]);
+      assert.equal(await run.ended, 1, JSON.stringify(answers));
+      assert.match(run.stderr, /Could not join/);
+      assert.equal(did('GET /v1/bots/slot2').length, 1);
+    }
+  },
+
+  async 'leave: a gateway that restarts did not do it, and a bot of somebody else stays'() {
+    newCall({ leaveAnswers: [{ reason: 'gateway_restarting' }] });
+    assert.equal(await harvest(['join', link]).ended, 0);
+    call.noSession = Infinity;
+    for (const time of ['first', 'second']) {
+      const leave = harvest(['leave']);
+      assert.equal(await leave.ended, 1, time);
+      assert.match(JSON.parse(leave.stdout).reason, /may still be in the call/);
+    }
+    call.noSession = 0;
+    call.leaveAnswers = [{ http: 200, status: 'not_owned' }];
+    const other = harvest(['leave']);
+    assert.equal(await other.ended, 1);
+    assert.match(JSON.parse(other.stdout).reason, /not started by you/);
+    call.leaveAnswers = [{ reason: 'gateway_restarting' }];
+    assert.equal(await harvest(['leave']).ended, 0);
+    assert.ok(call.ended, 'the bot really left');
+  },
+
+  async 'meet: a state file that cannot be written does not end the call'() {
+    if (process.platform === 'win32') return; // no read-only directories there
+    newCall();
+    const locked = join(temp, 'locked');
+    await mkdir(locked);
+    const echo = await agent('echo5', `${READ}console.log(lines);`);
+    const run = harvest(['meet', link, '--agent', echo], '', { HARVEST_CONFIG_PATH: join(locked, 'config.json') });
+    await until('the first poll', () => call.polls.length);
+    await chmod(locked, 0o555);
+    for (const [index, text] of ['One?', 'Two?'].entries()) {
+      say(text);
+      await until(text, () => did(speak).length === index + 1);
+    }
+    await chmod(locked, 0o755);
+    call.ended = true;
+    assert.equal(await run.ended, 0, run.stderr);
+    assert.match(run.stderr, /could not save the meeting/);
   },
 
   async 'join: a restart of the API while the bot joins is waited out, and a lost bot is not a silent wait'() {
