@@ -13,6 +13,7 @@ const MAX_LISTED = 12;
 const requests = [];
 const calls = [];
 let jobsOn = false;
+let initialized;
 const server = createServer(async (req, res) => {
   requests.push(`${req.method} ${req.url}`);
   if (req.url === '/client/harvest-hosted.json') { res.writeHead(404).end(); return; }
@@ -23,6 +24,7 @@ const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   const reply = (result) => res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
   if (message.method === 'initialize') {
+    initialized = message.params;
     res.setHeader('Mcp-Session-Id', 'lean');
     reply({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'lean-fixture', version: '1' } });
   } else if (message.method === 'tools/list') {
@@ -68,6 +70,9 @@ try {
   // A hidden tool called by its old name still routes.
   const old = await client.callTool({ name: 'take_screenshot', arguments: { low_res: true } });
   assert.equal(old.content[0].text, 'ran take_screenshot');
+  // Harvest still sees its own client, and hears which program runs it.
+  assert.equal(initialized.clientInfo.name, 'harvest-hosted-bridge');
+  assert.deepEqual(initialized.capabilities, { experimental: { 'harvest/host': { name: 'lean-tools-check' } } });
   // harvest_more without arguments reads the schema; with arguments it calls the tool.
   const described = await client.callTool({ name: 'harvest_more', arguments: { tool: 'show_slide' } });
   assert.deepEqual(described.structuredContent.inputSchema.properties, { slide: { type: 'integer' } });
