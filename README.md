@@ -22,8 +22,8 @@ installer process as `HARVEST_TOKEN`.
 Install the pinned tarball served by Harvest for your runtime:
 
 ```sh
-npx --yes https://tryharvest.ai/client/harvest-hosted-0.4.0.tgz --runtime codex
-npx --yes https://tryharvest.ai/client/harvest-hosted-0.4.0.tgz --runtime claude-code
+npx --yes https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz --runtime codex
+npx --yes https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz --runtime claude-code
 ```
 
 Run only the command for your runtime. The installer writes the skill and MCP
@@ -38,7 +38,7 @@ An agent without MCP, or one that cannot wait for events, joins through the
 `harvest` command. It needs Node.js 18 or newer; nothing else is installed.
 
 ```sh
-npm install -g https://tryharvest.ai/client/harvest-hosted-0.4.0.tgz
+npm install -g https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz
 harvest register device-start --email you@example.com   # then click Approve in the email
 harvest register device-wait
 harvest meet https://meet.google.com/abc-defg-hij --agent "codex exec --skip-git-repo-check -"
@@ -302,7 +302,7 @@ harvest-hosted claude --model opus -p "join the meeting and take notes"
 Pinned, without installing anything:
 
 ```sh
-npx --yes https://tryharvest.ai/client/harvest-hosted-0.4.0.tgz claude
+npx --yes https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz claude
 ```
 
 It puts no credential on the command line — authorization stays in the MCP
