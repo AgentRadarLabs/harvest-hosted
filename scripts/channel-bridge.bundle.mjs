@@ -32307,6 +32307,10 @@ function installedRuntime(bridgePath, env = process.env) {
   };
   return Object.keys(homes).find((runtime) => realPath(homes[runtime]) === directory) ?? null;
 }
+function releaseUrl(mcpUrl) {
+  const gateway = /^gateway[a-z0-9-]*\.tryharvest\.ai$/.test(new URL(mcpUrl).hostname);
+  return new URL("/client/harvest-hosted.json", gateway ? "https://tryharvest.ai" : mcpUrl);
+}
 async function fetchRelease(url2, fetchImpl) {
   const response = await fetchImpl(url2, { signal: AbortSignal.timeout(1e4) });
   if (!response.ok) throw new Error(`release manifest HTTP ${response.status}`);
@@ -32722,7 +32726,7 @@ function meetingEnded() {
 }
 function updateBetweenCalls() {
   if (inMeeting || updated || updating) return updating;
-  const read = fetchRelease(new URL("/client/harvest-hosted.json", options.url), http1Fetch).then(
+  const read = fetchRelease(releaseUrl(options.url), http1Fetch).then(
     (latest) => {
       release = latest;
       return latest;

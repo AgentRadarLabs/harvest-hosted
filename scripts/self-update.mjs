@@ -36,6 +36,12 @@ export function installedRuntime(bridgePath, env = process.env) {
   return Object.keys(homes).find((runtime) => realPath(homes[runtime]) === directory) ?? null;
 }
 
+/** Where the release is published. A gateway host (gateway-staging.tryharvest.ai) serves /mcp only, so its bridges read the website. */
+export function releaseUrl(mcpUrl) {
+  const gateway = /^gateway[a-z0-9-]*\.tryharvest\.ai$/.test(new URL(mcpUrl).hostname);
+  return new URL('/client/harvest-hosted.json', gateway ? 'https://tryharvest.ai' : mcpUrl);
+}
+
 /** The published release: { version, tarball, sha256, minimum }. */
 export async function fetchRelease(url, fetchImpl) {
   const response = await fetchImpl(url, { signal: AbortSignal.timeout(10_000) });
