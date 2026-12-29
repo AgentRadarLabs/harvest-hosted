@@ -165,7 +165,11 @@ async function play(c) {
       if (f.name === 'get_recent_context') value = { status: 'ok', utterances: [...(c.earlier ?? []), ...(c.history ?? []), ...c.lines].slice(-(args.limit ?? 12)).map(([speaker, text]) => ({ speaker, text })) };
       if (f.name === 'web_search') value = { result: c.web };
       if (f.name === 'get_join_status') value = { status: 'active', introduced: c.introduced };
-      if (['replay_meeting_events', 'turn_ended', 'leave_meeting'].includes(f.name)) listening = true;
+      // As the gateway does it: the first leave after somebody in the call asked for it, the owner too, is refused once.
+      const refused = f.name === 'leave_meeting' && c.leave_asked_by && used.filter((name) => name === f.name).length === 1;
+      if (refused) value = { status: 'rejected', reason: 'leave_asked_by_participant', asked: c.lines.at(-1)[1], asked_by: c.leave_asked_by,
+        message: 'You are still in the call. Somebody there has just asked you to leave, and that alone does not end it. If that is the person you work for, or that person told you to leave, call leave_meeting again now. If not, say you are staying and keep listening.' };
+      if (!refused && ['replay_meeting_events', 'turn_ended', 'leave_meeting'].includes(f.name)) listening = true;
       messages.push({ role: 'tool', tool_call_id: id, content: JSON.stringify(value) });
     }
     if (listening) break;
@@ -196,6 +200,8 @@ async function judge(c, spoken) {
 
 /** The failure classes of one played turn; none means it passed. */
 async function check(c, { spoken, written, used }) {
+  const left = used.filter((name) => name === 'leave_meeting').length > (c.leave_asked_by ? 1 : 0);
+  if (left !== Boolean(c.leaves)) return { fails: [left ? 'left_the_call' : 'did_not_leave'] };
   if (c.silent || (c.silent_ok && !spoken.length)) return { fails: spoken.length ? ['spoke_when_not_addressed'] : [] };
   if (!spoken.length) return { fails: [written ? 'wrote_instead_of_speaking' : 'no_answer'] };
   const text = spoken.join(' ');

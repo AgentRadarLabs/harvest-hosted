@@ -31099,14 +31099,22 @@ var CYRILLIC_LANGUAGE_WORDS = wordSets(
   "\u0434\u044F\u043A\u0443\u044E \u0449\u043E\u0431 \u0447\u0438 \u044F\u043A\u0438\u0439 \u044F\u043A\u0430 \u044F\u043A\u0435 \u044F\u043A\u0456 \u044F\u043A\u0449\u043E \u043F\u043E\u0442\u0440\u0456\u0431\u043D\u043E \u0440\u043E\u0437\u043F\u043E\u0432\u0456\u0441\u0442\u0438 \u0432\u0438\u0440\u0456\u0448\u0438\u043B\u0438 \u0442\u0438\u0436\u043D\u044F \u0442\u0438\u0436\u0434\u0435\u043D\u044C \u0437\u0430\u0440\u0430\u0437 \u0449\u043E\u0434\u043E \u0446\u0435\u0439 \u0446\u044F \u0446\u0456 \u0434\u0443\u0436\u0435 \u043D\u0435\u043C\u0430\u0454 \u0442\u0430\u043A\u043E\u0436 \u0430\u0431\u043E",
   "\u043A\u0430\u043B\u0456 \u043F\u0440\u044B\u0432\u0456\u0442\u0430\u043D\u043D\u0435 \u0434\u0437\u044F\u043A\u0443\u0439 \u0442\u0440\u044D\u0431\u0430 \u044F\u043A\u0456\u044F \u0432\u0435\u043B\u044C\u043C\u0456 \u0437\u0440\u0430\u0431\u0456\u0446\u044C \u0442\u0430\u043A\u0441\u0430\u043C\u0430 \u043D\u044F\u043C\u0430"
 );
-function isUnsupportedLanguage(text) {
+var QUOTE_REQUEST_WORDS = new Set("\u043A\u0430\u043A \u0447\u0442\u043E \u043F\u0435\u0440\u0435\u0432\u0435\u0434\u0438\u0442\u0435 \u0441\u043F\u0440\u043E\u0441\u0438 \u0441\u043F\u0440\u043E\u0441\u0438\u0442\u0435 \u043E\u0442\u0432\u0435\u0442\u044C \u043E\u0442\u0432\u0435\u0442\u044C\u0442\u0435 \u0441\u043A\u0430\u0436\u0438\u0442\u0435 \u043E\u0437\u043D\u0430\u0447\u0430\u0435\u0442 \u0437\u043D\u0430\u0447\u0438\u0442 translate translated translation say says repeat mean means meaning pronounce spell reply answer".split(" "));
+var TRANSLATE_REQUEST = new RegExp("(?<!\\p{L})\u043F\u0435\u0440\u0435\u0432\u0435\u0434\u0438(?!\\p{L}).*(?<!\\p{L})\u043D\u0430 (\u0440\u0443\u0441\u0441\u043A\u0438\u0439|\u0430\u043D\u0433\u043B\u0438\u0439\u0441\u043A\u0438\u0439)(?!\\p{L})", "isu");
+function asksAboutQuote(text) {
+  const words = text.match(/[\p{L}'’]+/gu) ?? [];
+  if (TRANSLATE_REQUEST.test(text) || words.some((word) => QUOTE_REQUEST_WORDS.has(word.toLowerCase()))) return true;
+  return words.filter((word) => new RegExp("\\p{Script=Cyrillic}", "u").test(word)).length < words.length / 2 && words.some((word) => new RegExp("^(?=\\p{Ll})\\p{Script=Cyrillic}", "u").test(word) || word === "\u041F\u0435\u0440\u0435\u0432\u0435\u0434\u0438");
+}
+var isUnsupportedLanguage = (text) => !asksAboutQuote(text) && isUnsupportedSpeech(text);
+function isUnsupportedSpeech(text) {
   const letters = (text.match(new RegExp("\\p{L}", "gu")) ?? []).length;
   if (!letters) return false;
+  const words = text.toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
+  const cyrillic = words.filter((word) => new RegExp("\\p{Script=Cyrillic}", "u").test(word)).length;
   const known = (text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu) ?? []).length;
   if (known / letters < 0.5) return true;
-  const words = text.toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
   const english = words.filter((word) => ENGLISH_FUNCTION_WORDS.has(word.replace(/['’].*$/, ""))).length;
-  const cyrillic = words.filter((word) => new RegExp("\\p{Script=Cyrillic}", "u").test(word)).length;
   return (cyrillic >= words.length / 2 ? CYRILLIC_LANGUAGE_WORDS : LATIN_LANGUAGE_WORDS).some((distinctive) => {
     const hits = words.filter((word) => distinctive.has(word));
     return new Set(hits).size >= 3 && hits.length / words.length >= 0.2 && hits.length > 3 * english;
@@ -31206,24 +31214,30 @@ var core_tools_default = {
         properties: {
           url: {
             type: "string",
-            format: "uri"
+            format: "uri",
+            description: "The full meeting link, with its passcode part if it has one."
           },
           session_id: {
+            description: "Omit it: Harvest picks your session.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           async: {
+            description: "true: return at once with an operation_id. Many options below need it. Default false.",
             type: "boolean"
           },
           identity: {
+            description: "Name, look and voice for this call only. Unset fields keep your saved profile (set_agent_profile).",
             type: "object",
             properties: {
               name: {
+                description: "Your name in the call; people call you by it.",
                 type: "string",
                 minLength: 1,
                 maxLength: 80
               },
               addressAliases: {
+                description: "Other names you answer to, e.g. how the transcript may spell yours.",
                 maxItems: 8,
                 type: "array",
                 items: {
@@ -31238,10 +31252,12 @@ var core_tools_default = {
                 maxLength: 80
               },
               color: {
+                description: "Accent colour of your tile, six-digit hex.",
                 type: "string",
                 pattern: "^#[0-9a-fA-F]{6}$"
               },
               mascot: {
+                description: "The character on your camera tile: cube, orbit or ember; the older names are drawn as the closest of these.",
                 type: "string",
                 enum: [
                   "cube",
@@ -31265,6 +31281,7 @@ var core_tools_default = {
                 ]
               },
               backdrop: {
+                description: "The pattern behind the character.",
                 type: "string",
                 enum: [
                   "room",
@@ -31277,17 +31294,29 @@ var core_tools_default = {
                 ]
               },
               persona: {
+                description: "Who you are and how you behave.",
                 type: "string",
                 maxLength: 1e3
               },
               disclosure: {
+                description: "The sentence that tells the room you are an AI.",
                 type: "string",
                 minLength: 1,
                 maxLength: 200
               },
               voice: {
+                description: "Saved-profile voice id, as in get_agent_profile options.",
                 type: "string",
                 enum: [
+                  "neural2-d",
+                  "neural2-f",
+                  "neural2-j",
+                  "neural2-h",
+                  "neural2-g",
+                  "neural2-a",
+                  "neural2-i",
+                  "neural2-c",
+                  "neural2-e",
                   "charon",
                   "puck",
                   "kore",
@@ -31321,6 +31350,7 @@ var core_tools_default = {
                 ]
               },
               avatar: {
+                description: "Avatar slug, as in get_agent_profile options.",
                 type: "string",
                 enum: [
                   "tiko",
@@ -31332,6 +31362,7 @@ var core_tools_default = {
                 ]
               },
               voiceSpeed: {
+                description: "How fast you speak: slow 1.0x, medium 1.25x, fast 1.5x.",
                 type: "string",
                 enum: [
                   "slow",
@@ -31355,12 +31386,14 @@ var core_tools_default = {
                 properties: {
                   version: {
                     type: "number",
-                    const: 1
+                    const: 1,
+                    description: "Always 1."
                   },
                   goal: {
                     type: "string",
                     minLength: 1,
-                    maxLength: 1e3
+                    maxLength: 1e3,
+                    description: "What the call should achieve."
                   },
                   agenda: {
                     maxItems: 12,
@@ -31369,7 +31402,8 @@ var core_tools_default = {
                       type: "string",
                       minLength: 1,
                       maxLength: 400
-                    }
+                    },
+                    description: "Topics in order."
                   },
                   participants: {
                     maxItems: 32,
@@ -31380,9 +31414,11 @@ var core_tools_default = {
                         name: {
                           type: "string",
                           minLength: 1,
-                          maxLength: 128
+                          maxLength: 128,
+                          description: "Name as shown in the call."
                         },
                         role: {
+                          description: "Who they are.",
                           type: "string",
                           minLength: 1,
                           maxLength: 200
@@ -31392,7 +31428,8 @@ var core_tools_default = {
                         "name"
                       ],
                       additionalProperties: false
-                    }
+                    },
+                    description: "Who you expect."
                   },
                   constraints: {
                     maxItems: 12,
@@ -31401,11 +31438,13 @@ var core_tools_default = {
                       type: "string",
                       minLength: 1,
                       maxLength: 400
-                    }
+                    },
+                    description: "Rules for you in this call."
                   },
                   recent_summary: {
                     type: "string",
-                    maxLength: 2e3
+                    maxLength: 2e3,
+                    description: "What happened before the call."
                   }
                 },
                 required: [
@@ -31422,11 +31461,13 @@ var core_tools_default = {
                 type: "object",
                 properties: {
                   goal: {
+                    description: "What the call should achieve.",
                     type: "string",
                     minLength: 1,
                     maxLength: 1e3
                   },
                   facts: {
+                    description: "Facts you may use.",
                     maxItems: 12,
                     type: "array",
                     items: {
@@ -31436,6 +31477,7 @@ var core_tools_default = {
                     }
                   },
                   dont_say: {
+                    description: "Exact phrases that are never spoken.",
                     maxItems: 12,
                     type: "array",
                     items: {
@@ -31445,6 +31487,7 @@ var core_tools_default = {
                     }
                   },
                   speak_policy: {
+                    description: "When you may speak.",
                     type: "string",
                     enum: [
                       "only_when_addressed",
@@ -31452,11 +31495,13 @@ var core_tools_default = {
                     ]
                   },
                   language: {
+                    description: "Language to speak.",
                     type: "string",
                     minLength: 1,
                     maxLength: 64
                   },
                   brief_md: {
+                    description: "Anything else, as Markdown.",
                     type: "string",
                     minLength: 1,
                     maxLength: 4e3
@@ -31471,21 +31516,25 @@ var core_tools_default = {
             type: "object",
             properties: {
               waiting_room_s: {
+                description: "In the lobby, not admitted: 30-3600, 0 = off (1 h).",
                 type: "integer",
                 minimum: -9007199254740991,
                 maximum: 9007199254740991
               },
               no_one_joined_s: {
+                description: "In the call, nobody came: 30-3600, 0 = off.",
                 type: "integer",
                 minimum: -9007199254740991,
                 maximum: 9007199254740991
               },
               everyone_left_s: {
+                description: "Alone after others left: 10-3600, 0 = off.",
                 type: "integer",
                 minimum: -9007199254740991,
                 maximum: 9007199254740991
               },
               max_duration_s: {
+                description: "Whole call: 60-21600, 0 = the 6 h cap.",
                 type: "integer",
                 minimum: -9007199254740991,
                 maximum: 9007199254740991
@@ -31572,11 +31621,13 @@ var core_tools_default = {
             type: "object",
             properties: {
               goal: {
+                description: "What the call should achieve.",
                 type: "string",
                 minLength: 1,
                 maxLength: 1e3
               },
               facts: {
+                description: "Facts you may use.",
                 maxItems: 12,
                 type: "array",
                 items: {
@@ -31586,6 +31637,7 @@ var core_tools_default = {
                 }
               },
               dont_say: {
+                description: "Exact phrases that are never spoken.",
                 maxItems: 12,
                 type: "array",
                 items: {
@@ -31595,6 +31647,7 @@ var core_tools_default = {
                 }
               },
               speak_policy: {
+                description: "When you may speak.",
                 type: "string",
                 enum: [
                   "only_when_addressed",
@@ -31602,11 +31655,13 @@ var core_tools_default = {
                 ]
               },
               language: {
+                description: "Language to speak.",
                 type: "string",
                 minLength: 1,
                 maxLength: 64
               },
               brief_md: {
+                description: "Anything else, as Markdown.",
                 type: "string",
                 minLength: 1,
                 maxLength: 4e3
@@ -31656,10 +31711,12 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           operation_id: {
+            description: "operation_id from join_meeting. Omit it for your latest join.",
             type: "string",
             minLength: 1,
             maxLength: 128,
@@ -31681,33 +31738,39 @@ var core_tools_default = {
     {
       name: "speak",
       title: "Speak in the Meeting",
-      description: 'Say text out loud through Harvest in the active meeting. This is a command into a live call. The socket serializes requests and follows the configured human-floor policy. A confirmed speech end may receive immediate floor credit; newer activity or explicit human-aware mode requires a quiet gap. Stale or floor-timeout requests are rejected, and output is capped at 10 speaks per minute. completed means playback finished; started means audio began and playback continues (await_playback: false); the say_id matches a later voice_instructions changes how the line is delivered, not how fast: the speaking rate is a server setting, so a request to speak slower or faster is answered honestly rather than with a style hint. speech_terminal channel event with completed or rejected status. accepted means confirmation timed out; rejected always includes a reason. An interrupted result reports how much of the text the human actually heard; the remainder is dropped, so never resume it. Answer the new turn instead. A post_interrupt_cooldown rejection means the human still holds the floor: wait retry_after_ms, read the fresh transcript, then answer what they actually said. A yield_turn rejection means the same line has already been cut twice. Give up on it entirely. The server never decides when to speak; that policy belongs to you. Pass reply_to_segment_id from the transcript (source_segment_id for a coalesced notification) to measure speech-end through first audio in the meeting; omitted or unmatched IDs have no turn latency metric. A reply is rejected with reason superseded when, before it played, the person it answers or anyone addressing you started a newer line: Rejected as superseded: answer its question together with the newer line, in one short reply now. If you already answered the newer line, drop the rejected reply \u2014 say nothing more. A reply is rejected with reason already_repeated when Harvest already replayed your last line word for word because someone asked "what?": do not say it again. Harvest speaks only English and Russian: text in another language is rejected as unsupported_language and never played. Background work (over about 5 s, not a brain_job): speak a 1-3 word ack with job {id (new per task), state: "start", eta_s}, hand the task to a background subagent or job, keep listening, and later speak the result in 1-2 sentences with the same id and state "done", also if it failed. Until then the tile shows Working, and the result waits for a free room, after the answer to the latest line, and newer talk does not supersede it. Close a job you will not finish with update_job. Harvest holds a result only if the tool update_job exists (with harvest_more: {"tool":"update_job"} finds it) or done returns held_hand_raised; otherwise job is ignored and the result is an ordinary line.',
+      description: 'Say text out loud through Harvest in the active meeting. This is a command into a live call. The socket serializes requests and follows the configured human-floor policy. A confirmed speech end may receive immediate floor credit; newer activity or explicit human-aware mode requires a quiet gap. Stale or floor-timeout requests are rejected, and output is capped at 10 speaks per minute. completed means playback finished; started means audio began and playback continues (await_playback: false); the say_id matches a later voice_instructions changes how the line is delivered, not how fast: the speaking rate is a server setting, so a request to speak slower or faster is answered honestly rather than with a style hint. speech_terminal channel event with completed or rejected status. accepted means confirmation timed out; rejected always includes a reason. An interrupted result reports how much of the text the human actually heard; the remainder is dropped, so never resume it. Answer the new turn instead. A post_interrupt_cooldown rejection means the human still holds the floor: wait retry_after_ms, read the fresh transcript, then answer what they actually said. A yield_turn rejection means the same line has already been cut twice. Give up on it entirely. The server never decides when to speak; that policy belongs to you. Pass reply_to_segment_id from the transcript (source_segment_id for a coalesced notification) to measure speech-end through first audio in the meeting; omitted or unmatched IDs have no turn latency metric. A reply is rejected with reason superseded when, before it played, the person it answers or anyone addressing you started a newer line: Rejected as superseded: answer its question together with the newer line, in one short reply now. If you already answered the newer line, drop the rejected reply \u2014 say nothing more. A reply is rejected with reason already_repeated when Harvest already replayed your last line word for word because someone asked "what?": do not say it again. Harvest speaks only English and Russian: text in another language is rejected as unsupported_language and never played. Rejected as superseded_by_language_notice: the newer line was in such a language and Harvest has answered it, so do not answer that line; say yours again only if it still answers an earlier question. Background work (over about 5 s, not a brain_job): speak a 1-3 word ack with job {id (new per task), state: "start", eta_s}, hand the task to a background subagent or job, keep listening, and later speak the result in 1-2 sentences with the same id and state "done", also if it failed. Until then the tile shows Working, and the result waits for a free room, after the answer to the latest line, and newer talk does not supersede it. Close a job you will not finish with update_job. Harvest holds a result only if the tool update_job exists (with harvest_more: {"tool":"update_job"} finds it) or done returns held_hand_raised; otherwise job is ignored and the result is an ordinary line.',
       inputSchema: {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           text: {
             type: "string",
             minLength: 1,
-            maxLength: 1e3
+            maxLength: 1e3,
+            description: "What to say, plain words."
           },
           await_playback: {
+            description: "false: return when the sound starts. Default true: return when it ends.",
             type: "boolean"
           },
           reply_to_segment_id: {
+            description: "segment_id of the line you answer.",
             type: "string",
             minLength: 1,
             maxLength: 128
           },
           audio_b64: {
+            description: "Your own audio instead of the Harvest voice: PCM16 LE mono, base64. text is its transcript.",
             type: "string",
             maxLength: 4e6,
             pattern: "^[A-Za-z0-9+/]*={0,2}$"
           },
           sample_rate: {
+            description: "Of audio_b64, in Hz. Default 16000.",
             type: "integer",
             minimum: 8e3,
             maximum: 48e3
@@ -31746,14 +31809,16 @@ var core_tools_default = {
               id: {
                 type: "string",
                 minLength: 1,
-                maxLength: 64
+                maxLength: 64,
+                description: "New for each task; the same in start and done."
               },
               state: {
                 type: "string",
                 enum: [
                   "start",
                   "done"
-                ]
+                ],
+                description: "start: work begins; done: this line is its result."
               },
               eta_s: {
                 description: "With start: how long you expect the work to take, in seconds.",
@@ -31790,13 +31855,15 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           text: {
             type: "string",
             minLength: 1,
-            maxLength: 2e3
+            maxLength: 2e3,
+            description: "The message; links are fine."
           }
         },
         required: [
@@ -31821,15 +31888,18 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           limit: {
+            description: "How many lines, 1-50. Default 12.",
             type: "integer",
             minimum: 1,
             maximum: 50
           },
           since_seq: {
+            description: "Only lines after this cursor.",
             type: "integer",
             minimum: 0,
             maximum: 9007199254740991
@@ -31854,33 +31924,40 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           after_event_id: {
+            description: "next_event_id from the previous page. Omit for the oldest kept event.",
             type: "integer",
             minimum: 0,
             maximum: 9007199254740991
           },
           limit: {
+            description: "Events per page, 1-200. Default 200.",
             type: "integer",
             minimum: 1,
             maximum: 200
           },
           wait_secs: {
+            description: "Wait up to this long for a new event, 1-50. Omit to return at once.",
             type: "integer",
             minimum: 1,
             maximum: 50
           },
           include_partials: {
+            description: "With wait_secs: also return a line still being spoken.",
             type: "boolean"
           },
           after_partial_id: {
+            description: "partial_id you already have.",
             type: "integer",
             minimum: 0,
             maximum: 9007199254740991
           },
           wake: {
+            description: "addressed: lines not aimed at you do not end the wait.",
             type: "string",
             enum: [
               "addressed"
@@ -31907,6 +31984,7 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           }
@@ -31930,15 +32008,18 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
           },
           html: {
+            description: "One page. Not together with slides.",
             type: "string",
             minLength: 1,
             maxLength: 1e5
           },
           slides: {
+            description: "All slides in order, one HTML page each, up to 40.",
             minItems: 1,
             maxItems: 40,
             type: "array",
@@ -31967,8 +32048,16 @@ var core_tools_default = {
         type: "object",
         properties: {
           session_id: {
+            description: "session_id from join_meeting. Omit it when you are in one meeting.",
             type: "string",
             pattern: "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          operation_id: {
+            description: "operation_id of the call you mean, from join_meeting. If another call runs there by now, nothing is ended.",
+            type: "string",
+            minLength: 1,
+            maxLength: 128,
+            pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$"
           }
         },
         $schema: "http://json-schema.org/draft-07/schema#"
@@ -31986,12 +32075,14 @@ var core_tools_default = {
   ],
   more: [
     "admit_waiting",
+    "bug_report",
     "close_participant_page",
     "complete_brain_job",
     "control_shared_video",
     "create_share_upload",
     "create_webhook_subscription",
     "deactivate_webhook_subscription",
+    "feature_request",
     "get_agent_profile",
     "get_balance",
     "get_call_quality",
@@ -32026,7 +32117,6 @@ var core_tools_default = {
     "start_visual_capture",
     "stop_screen_share",
     "stop_visual_capture",
-    "submit_feedback",
     "take_screenshot",
     "toggle_microphone",
     "unmute_microphone",
@@ -32412,6 +32502,7 @@ var remoteReady;
 var reconnecting = false;
 var reconnects = 0;
 var releaseRead;
+var joinedOperation;
 local.onerror = (error51) => {
   process.stderr.write(`harvest-hosted bridge: local transport error: ${error51.message}
 `);
@@ -32460,7 +32551,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
       readersInFlight -= 1;
       if (result && !result.isError && !signal.aborted) readerSeenAt = Date.now();
     }
-    if (name === "leave_meeting") {
+    if (name === "leave_meeting" && hasLeft(result, args?.operation_id)) {
       await closeParticipantPage();
       meetingEnded();
     }
@@ -32468,6 +32559,7 @@ local.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
   if (name === "join_meeting" && !result?.isError) {
     if (resultData(result).status !== "already_exists") missedEarlier = false;
     inMeeting = true;
+    joinedOperation = resultData(result).operation_id ?? resultData(result).session?.operation_id;
     noteNames({ agent: args?.identity, aliases: (args?.identity?.addressAliases ?? []).map((alias) => ({ name: alias })) }, meetingNames);
   }
   if (name === "get_recent_context" && !result?.isError && args?.since_seq === void 0) {
@@ -32709,6 +32801,13 @@ function isReplayed({ content, meta: meta3 }) {
   } catch {
     return false;
   }
+}
+function hasLeft(result, operation) {
+  if (!result) return false;
+  const { status, reason } = resultData(result);
+  if (/^(no_session|unknown_session)\b/.test(reason)) return true;
+  if (reason === "call_already_over") return !operation || operation === joinedOperation;
+  return !(result.isError || ["rejected", "failed", "not_owned"].includes(status));
 }
 function meetingEnded() {
   inMeeting = false;
