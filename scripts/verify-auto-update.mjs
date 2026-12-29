@@ -4,14 +4,15 @@
 // installer with --upgrade). A release never interrupts a meeting; only a client below the published minimum is refused.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { delimiter, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { installedRuntime } from './self-update.mjs';
+import { fetchRelease, installRelease, installedRuntime, releaseUrl } from './self-update.mjs';
 
 const bundle = resolve(import.meta.dirname, 'channel-bridge.bundle.mjs');
 const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8'));
@@ -94,6 +95,61 @@ async function startInstalledBridge(name) {
   return { client, call, stderr: () => stderr.join('') };
 }
 
+async function updatesOnGatewayHost() {
+  const repo = resolve(import.meta.dirname, '..');
+  const home = resolve(root, 'gateway-home');
+  const bin = resolve(home, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const codexEntry = resolve(home, 'codex-entry.json');
+  // `codex mcp get` prints the saved entry; `mcp add` must not run in an update.
+  writeFileSync(resolve(bin, 'codex.cjs'), `if (process.argv[3] !== 'get') process.exit(2);\nprocess.stdout.write(require('node:fs').readFileSync(${JSON.stringify(codexEntry)}));\n`);
+  writeFileSync(resolve(bin, 'codex.cmd'), `@"${process.execPath}" "%~dp0codex.cjs" %*\r\n`);
+  writeFileSync(resolve(bin, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${resolve(bin, 'codex.cjs')}" "$@"\n`);
+  chmodSync(resolve(bin, 'codex'), 0o755);
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: resolve(home, 'claude'), CODEX_HOME: resolve(home, 'codex'),
+    PATH: `${bin}${delimiter}${process.env.PATH}` });
+  const read = (file) => readFileSync(resolve(repo, file), 'utf8');
+  const installs = {
+    'claude-code': { dir: resolve(home, 'claude', 'skills', 'harvest'), config: resolve(home, 'claude', '.claude.json'),
+      entry: (server) => ({ mcpServers: { 'harvest-hosted': { type: 'stdio', env: {}, ...server } } }) },
+    codex: { dir: resolve(home, 'codex', 'skills', 'harvest'), config: codexEntry,
+      entry: (server) => ({ name: 'harvest-hosted', enabled: true, transport: { type: 'stdio', env: null, ...server } }) },
+  };
+  const save = ({ dir, config, entry }, url) => {
+    const text = JSON.stringify(entry({ command: process.execPath, args: [resolve(dir, 'channel-bridge.mjs'), '--url', url] }));
+    mkdirSync(resolve(config, '..'), { recursive: true });
+    writeFileSync(config, text);
+    return text;
+  };
+  // The next release: another SKILL.md, and an installer that knows the files of this one, as release-hosted.mjs writes it.
+  const hash = (file) => createHash('sha256').update(read(file)).digest('hex');
+  const files = Object.fromEntries(JSON.parse(read('package.json')).files.map((file) => [`package/${file}`, read(file)]));
+  files['package/package.json'] = read('package.json');
+  files['package/skills/harvest/SKILL.md'] += '\nThe next release.\n';
+  files['package/scripts/install.mjs'] = read('scripts/install.mjs').replace("'SKILL.md': [", `'SKILL.md': ['${hash('skills/harvest/SKILL.md')}', `);
+  const bytes = tgz(files);
+  const published = { version: next, tarball: `https://tryharvest.ai/client/harvest-hosted-${next}.tgz`, sha256: createHash('sha256').update(bytes).digest('hex') };
+  const website = async (url) => {
+    if (String(url) === 'https://tryharvest.ai/client/harvest-hosted.json') return Response.json(published);
+    return String(url) === published.tarball ? new Response(bytes) : new Response('', { status: 404 });
+  };
+  for (const [runtime, install] of Object.entries(installs)) {
+    save(install, 'https://tryharvest.ai/mcp');
+    execFileSync(process.execPath, [resolve(repo, 'scripts', 'install.mjs'), '--runtime', runtime], { stdio: 'pipe' });
+    const skill = resolve(install.dir, 'SKILL.md');
+    const update = async (url) => installRelease(await fetchRelease(releaseUrl(url), website), runtime, website);
+    const url = 'https://gateway.tryharvest.ai/mcp';
+    const saved = save(install, url);
+    await update(url);
+    assert.equal(readFileSync(skill, 'utf8'), files['package/skills/harvest/SKILL.md'], `${runtime}: the new skill is installed`);
+    assert.equal(readFileSync(install.config, 'utf8'), saved, `${runtime}: the MCP entry stays as it is`);
+    for (const foreign of ['https://gateway.tryharvest.ai.example.com/mcp', 'http://gateway.tryharvest.ai/mcp', 'https://example.com/mcp']) {
+      save(install, foreign);
+      await assert.rejects(update(url), /harvest-hosted/, `${runtime}: ${foreign} is not ours`);
+    }
+  }
+}
+
 const clients = [];
 try {
   // 0. A linked config directory is still the installed copy, by its real path or the link; any other copy is not.
@@ -108,6 +164,14 @@ try {
   assert.equal(installedRuntime(resolve(linkedConfig, 'skills', 'harvest', 'channel-bridge.mjs'), { ...env, CLAUDE_CONFIG_DIR: realConfig }),
     'claude-code', 'linked bridge path, real config directory');
   assert.equal(installedRuntime(bundle, env), null, 'a copy outside the skill directories never updates itself');
+
+  // A gateway host has no website: its bridges asked it for the release and got a 404. Every other origin publishes its own.
+  for (const [mcp, manifestUrl] of [
+    ['https://gateway-staging.tryharvest.ai/mcp', 'https://tryharvest.ai/client/harvest-hosted.json'],
+    ['https://tryharvest.ai/mcp', 'https://tryharvest.ai/client/harvest-hosted.json'],
+    ['https://staging.tryharvest.ai/mcp', 'https://staging.tryharvest.ai/client/harvest-hosted.json'],
+    ['https://gateway.tryharvest.ai.example.com/mcp', 'https://gateway.tryharvest.ai.example.com/client/harvest-hosted.json'],
+  ]) assert.equal(releaseUrl(mcp).href, manifestUrl, mcp);
 
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
 
@@ -145,7 +209,11 @@ try {
   assert.equal(installs().length, 2);
 
   assert.deepEqual(called.filter((tool) => tool === 'join_meeting').length, 2, 'the unsafe join never reached the server');
-  console.log('PASS auto_update=green linked_config=green in_call_uninterrupted=green unsafe_refused=green tampered_refused=green');
+  // 4. The whole update of a client on a gateway host, with the real installer: the release is found, its files replace
+  // the installed ones and the MCP entry keeps its URL. An entry with a URL that is not ours still stops the update.
+  await updatesOnGatewayHost();
+
+  console.log('PASS auto_update=green linked_config=green in_call_uninterrupted=green unsafe_refused=green tampered_refused=green gateway_host_update=green');
 } finally {
   await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
   server.closeAllConnections();

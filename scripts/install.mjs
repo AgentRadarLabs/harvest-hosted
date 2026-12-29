@@ -120,8 +120,8 @@ installFiles(targetDirectory, [
     readFileSync(resolve(repositoryRoot, 'skills', 'harvest', 'fork', name), 'utf8')]) : []),
 ], upgrade);
 if (runtime === 'claude-code' && upgrade) removeRetiredForkKit(resolve(targetDirectory, 'fork'));
-if (runtime === 'claude-code') configureClaudeMcp(bridgeTargetPath);
-if (runtime === 'codex') configureCodexMcp(bridgeTargetPath);
+if (runtime === 'claude-code') configureClaudeMcp(bridgeTargetPath, upgrade);
+if (runtime === 'codex') configureCodexMcp(bridgeTargetPath, upgrade);
 const jsonConfigPaths = {
   cursor: resolve(homedir(), '.cursor', 'mcp.json'),
   gemini: resolve(homedir(), '.gemini', 'settings.json'),
@@ -129,7 +129,7 @@ const jsonConfigPaths = {
   copilot: resolve(process.env.COPILOT_HOME || resolve(homedir(), '.copilot'), 'mcp-config.json'),
   junie: resolve(homedir(), '.junie', 'mcp', 'mcp.json'),
 };
-if (jsonConfigPaths[runtime]) configureJsonMcp(jsonConfigPaths[runtime], bridgeTargetPath, runtime);
+if (jsonConfigPaths[runtime]) configureJsonMcp(jsonConfigPaths[runtime], bridgeTargetPath, runtime, upgrade);
 if (runtime === 'openclaw') {
   // OpenClaw owns JSON5 config. Use its native registry instead of rewriting it as JSON.
   console.log('Skill installed. Register MCP once with `openclaw mcp add` as shown in README; this installer does not modify OpenClaw JSON5.');
@@ -138,10 +138,17 @@ console.log(`Harvest skill installed for ${runtime}: ${targetPath}`);
 
 }
 
-function configureClaudeMcp(bridgePath) {
+/** The bridge arguments our entry must have. An upgrade keeps the Harvest gateway host an entry connects through; any other URL is not ours. */
+function bridgeArgs(bridgePath, existingArgs, upgrade) {
+  const kept = upgrade && /^https:\/\/gateway[a-z0-9-]*\.tryharvest\.ai\/mcp$/.test(existingArgs?.[2]);
+  return [bridgePath, '--url', kept ? existingArgs[2] : 'https://tryharvest.ai/mcp'];
+}
+
+function configureClaudeMcp(bridgePath, upgrade) {
+  const existing = readClaudeMcpEntry();
   const expected = {
     command: process.execPath,
-    args: [bridgePath, '--url', 'https://tryharvest.ai/mcp'],
+    args: bridgeArgs(bridgePath, existing?.args, upgrade),
   };
   const server = JSON.stringify(expected);
   const command = process.platform === 'win32' ? 'claude.cmd' : 'claude';
@@ -150,7 +157,6 @@ function configureClaudeMcp(bridgePath) {
   // instructions, re-pasting the prompt, or just being unsure the first run worked. Before
   // this check the second run died with "MCP server harvest-hosted already exists" and a
   // non-zero exit, which reads as a broken product rather than "nothing to do".
-  const existing = readClaudeMcpEntry();
   if (existing) {
     if (mcpEntryMatches(existing, expected)) {
       console.log('Harvest MCP already configured for Claude Code; nothing to change.');
@@ -180,11 +186,7 @@ function configureClaudeMcp(bridgePath) {
   }
 }
 
-function configureCodexMcp(bridgePath) {
-  const expected = {
-    command: process.execPath,
-    args: [bridgePath, '--url', 'https://tryharvest.ai/mcp'],
-  };
+function configureCodexMcp(bridgePath, upgrade) {
   const current = runRuntimeCli('codex', ['mcp', 'get', 'harvest-hosted', '--json']);
   if (current.ok) {
     let configured;
@@ -195,8 +197,8 @@ function configureCodexMcp(bridgePath) {
     }
     if (
       configured?.transport?.type !== 'stdio'
-      || configured.transport.command !== expected.command
-      || JSON.stringify(configured.transport.args) !== JSON.stringify(expected.args)
+      || configured.transport.command !== process.execPath
+      || JSON.stringify(configured.transport.args) !== JSON.stringify(bridgeArgs(bridgePath, configured.transport.args, upgrade))
     ) {
       fail('existing Codex MCP server differs: harvest-hosted');
     }
@@ -207,7 +209,7 @@ function configureCodexMcp(bridgePath) {
   }
   const added = runRuntimeCli('codex', [
     'mcp', 'add', 'harvest-hosted', '--',
-    expected.command, ...expected.args,
+    process.execPath, ...bridgeArgs(bridgePath),
   ]);
   if (!added.ok) fail(`could not configure Codex MCP: ${added.stderr || added.stdout}`);
 }
@@ -318,13 +320,7 @@ function mcpEntryMatches(existing, expected) {
 }
 
 /** Preserve unrelated client settings and refuse a competing Harvest server. */
-function configureJsonMcp(configPath, bridgePath, runtime) {
-  const expected = {
-    ...(runtime === 'copilot' ? { type: 'local' } : {}),
-    command: process.execPath,
-    args: [bridgePath, '--url', 'https://tryharvest.ai/mcp'],
-    ...(runtime === 'copilot' ? { tools: ['*'] } : {}),
-  };
+function configureJsonMcp(configPath, bridgePath, runtime, upgrade) {
   let config = {};
   const configuredFile = lstatSync(configPath, { throwIfNoEntry: false });
   if (configuredFile) {
@@ -337,6 +333,12 @@ function configureJsonMcp(configPath, bridgePath, runtime) {
     fail('mcpServers must be an object');
   }
   const existing = config.mcpServers?.['harvest-hosted'];
+  const expected = {
+    ...(runtime === 'copilot' ? { type: 'local' } : {}),
+    command: process.execPath,
+    args: bridgeArgs(bridgePath, existing?.args, upgrade),
+    ...(runtime === 'copilot' ? { tools: ['*'] } : {}),
+  };
   if (existing !== undefined) {
     if (!existing || typeof existing !== 'object' || Array.isArray(existing)
         || Object.keys(existing).length !== Object.keys(expected).length
