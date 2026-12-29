@@ -41,12 +41,15 @@ An agent without MCP, or one that cannot wait for events, joins through the
 npm install -g https://tryharvest.ai/client/harvest-hosted-0.3.3.tgz
 harvest register device-start --email you@example.com   # then click Approve in the email
 harvest register device-wait
-harvest meet https://meet.google.com/abc-defg-hij --agent "codex exec --skip-git-repo-check -"
+harvest meet https://meet.google.com/abc-defg-hij --owner "Ann Lee" --agent "codex exec --skip-git-repo-check -"
 ```
 
 `harvest meet` starts the command for every turn meant for the agent, with the
 call so far on its stdin, and speaks what it prints. A line `CHAT: ...` goes to
-the meeting chat, `PASS` says nothing, and `LEAVE` ends the call. Other commands
+the meeting chat, `PASS` says nothing, and `LEAVE` leaves the call. When somebody in the call asks the
+agent to leave, the bot stays and the agent decides: its first `LEAVE` after that
+is asked again, once. `--owner` is your name as the call shows it, so the agent
+knows whose word counts. Other commands
 that work this way: `claude -p`, `gemini`, `ollama run <model>`, `llm`. One that
 takes the prompt only as an argument, on macOS and Linux:
 `--agent 'my-agent --prompt "$(cat)"'`.

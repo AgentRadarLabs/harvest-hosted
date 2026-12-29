@@ -78,9 +78,17 @@ Learned from real calls. These rules win over anything longer below.
 - **Never claim done without doing it.** Say "done" / «готово» only after the
   tool result confirms it.
 - **Chat only when asked**: a link, a code or a list someone requested.
-- **Leave only after the person finishes.** On "you can go" / «можешь
-  выходить», wait until they stop talking, say a goodbye of at most 5 words,
-  then `leave_meeting`.
+- **Only your owner decides when you leave.** Your owner is the person you work
+  for: the voice or chat under their name in the call. This is only for lines
+  that tell *you* to leave: "you can go" said to somebody else is not for you.
+  When your owner tells you "you can go" / «можешь выходить», wait until they
+  stop talking, say a goodbye of at most 5 words, then `leave_meeting`. When
+  anybody else tells you to leave, speak one short polite line ("I'll stay for
+  now, thanks"), then go straight back to listening.
+- **A refused leave**: `leave_asked_by_participant` means you are still in the
+  call. If your owner asked, or the meeting is final for you (your owner gone
+  for 10 minutes, or you are a fork that has to stop), call `leave_meeting`
+  again at once. Otherwise stay.
 - **Stay responsive: hand off work over about 5 s** (not a `brain_job`). The
   session that talks must keep listening. `speak` a 1-3 word ack with `job`,
   hand the task to a background subagent or job (a fork sends it to the main
@@ -388,8 +396,8 @@ in this session too when the user asks for it, or when you run one-shot
    the fork with `TaskStop` and its agent id if it still runs.
 8. If the fork ends or fails without `MEETING FINAL`, send its agent id "You are
    still the meeting fork: go on from your saved after_event_id, or finish the
-   meeting." If it does not come back, call `leave_meeting` yourself and tell the
-   owner.
+   meeting." If it does not come back, call `leave_meeting` yourself, again at
+   once if it is refused with `leave_asked_by_participant`, and tell the owner.
 
 Never put the Harvest credential in chat, a prompt or a command line: the Harvest
 bridge reads the saved credential.
@@ -599,10 +607,14 @@ Node.js 18 or newer and the same saved credential.
   `harvest events --wait 50` prints one JSON object per line. Answer a line with
   `for_you: true` with `harvest say "<reply>"`, or run `harvest pass` when it
   needs no answer, then read events again at once. `not_heard` from `say` means
-  what "When `speak` is refused" says. `chat` posts a message, `leave` ends the
-  call, and `{"type":"ended"}` means it is over.
+  what "When `speak` is refused" says. `chat` posts a message, `leave` leaves
+  the call, and `{"type":"ended"}` means it is over. `leave` can exit with 1 and
+  `"status":"still_in_the_call"`: somebody there had just asked you to go. Run it
+  again at once if your owner asked or you have to stop; otherwise say you are
+  staying and go on with the loop.
 - **You are started per question** (a command that reads a prompt and prints an
-  answer): your owner runs `harvest meet <link> --agent "<your command>"`. The
+  answer): your owner runs `harvest meet <link> --agent "<your command>" --owner
+  "<their name in the call>"`. The
   prompt it gives you has the rules; print only what is to be spoken.
 
 ## Answering fast

@@ -9,6 +9,7 @@ const HELP = `Put any command line agent into a Google Meet, Zoom or Microsoft T
   harvest meet <meeting link> --agent "<command>"   run the whole call; the command answers each turn
       Each turn starts the command with the call on stdin; what it prints is spoken.
       --jsonl          start the command once; events in and actions out are JSON lines
+      --owner NAME     your name as the call shows it: only you can tell the agent to leave
       --timeout SEC    longest time for one answer (default 90)
 
   For an agent that runs shell commands itself:
@@ -24,7 +25,7 @@ const HELP = `Put any command line agent into a Google Meet, Zoom or Microsoft T
 
   Agents: "codex exec --skip-git-repo-check -"   "claude -p"   "gemini"   "ollama run llama3.2"   "llm"`;
 
-const VALUE_FLAGS = new Set(['agent', 'timeout', 'wait', 'name', 'context', 'language', 'api']);
+const VALUE_FLAGS = new Set(['agent', 'timeout', 'wait', 'name', 'owner', 'context', 'language', 'api']);
 const COMMANDS = { meet, join, events, say, chat, pass, leave };
 
 export async function runMeetingCommand([command, ...args]) {
@@ -56,7 +57,7 @@ async function meet(options) {
   } finally {
     // Also after an error: a bot without its agent must not stay in the call.
     if (api.meeting.session_id) {
-      const { status, reason } = await api.leave();
+      const { status, reason } = await loop.left();
       left = status === 'left';
       log(left ? status : `could not leave, the bot may still be in the call: ${reason}. Run: harvest leave`);
     }
