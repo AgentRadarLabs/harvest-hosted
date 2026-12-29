@@ -621,7 +621,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const wary = await agent('wary', `${READ}console.log(/still in the call: Ann asked/.test(prompt) && !/owner/.test(lines) ? 'I am staying.' : 'LEAVE');`);
     const leaves = () => did('DELETE /v1/bots/slot2').length;
     // Only a prompt that names the owner lets the agent tell the owner's "leave" from a guest's.
-    const knows = await agent('knows', `${READ}const owner = /The person you work for is (.+): the lines/.exec(prompt)?.[1];
+    const knows = await agent('knows', `${READ}const owner = /The person you work for is (.+): the lines and/.exec(prompt)?.[1];
 console.log(lines.startsWith(owner + ':') ? 'LEAVE' : owner ? 'I am staying.' : /Nobody gave the name/.test(prompt) ? 'Who?' : 'no rule');`);
     for (const [owner, answer] of [['Bob', 'I am staying.'], ['Ann', undefined], [undefined, 'Who?']]) {
       newCall();
@@ -632,6 +632,32 @@ console.log(lines.startsWith(owner + ':') ? 'LEAVE' : owner ? 'I am staying.' : 
       assert.equal(await named.ended, 0, named.stderr);
       assert.equal(did(speak).length, answer ? 1 : 0);
     }
+
+    // The owner's own first leave is refused too: the goodbye that was heard is not said again.
+    const polite = await agent('polite', "console.log('Bye.\\nCHAT: https://a.example\\nLEAVE');");
+    newCall({ leaveAnswers: [asked] });
+    const goodbye = harvest(['meet', link, '--agent', polite]);
+    await until('the first poll', () => call.polls.length);
+    say('Thanks, you can go.');
+    assert.equal(await goodbye.ended, 0, goodbye.stderr);
+    assert.equal(leaves(), 2);
+    assert.deepEqual(did(speak).map((entry) => entry.body.text), ['Bye.']);
+    assert.equal(did('POST /v1/sessions/slot2/chat').length, 1);
+
+    // --jsonl gets the same rule and the owner's name in its start line.
+    const rules = await agent('rules', `import { createInterface } from 'node:readline';
+for await (const line of createInterface({ input: process.stdin })) { const event = JSON.parse(line);
+  if (event.type === 'start') console.log(JSON.stringify({ type: 'say', text: String(/Print leave only after the person you work for told you to go/.test(event.rules) && /work for is Bob/.test(event.rules)) }));
+  if (event.type === 'chat') console.log(JSON.stringify({ type: 'say', text: 'chat from ' + event.speaker })); }`);
+    newCall();
+    const started = harvest(['meet', link, '--jsonl', '--owner', 'Bob', '--agent', rules]);
+    await until('the rules', () => did(speak).length === 1);
+    assert.equal(did(speak)[0].body.text, 'true');
+    push('chat_received', { text: 'leave', participant_id: 'p1', sender_name: 'Ann' });
+    await until('the chat', () => did(speak).length === 2);
+    assert.equal(did(speak)[1].body.text, 'chat from Ann');
+    call.ended = true;
+    assert.equal(await started.ended, 0, started.stderr);
 
     newCall({ leaveAnswers: [asked] });
     let run = harvest(['meet', link, '--agent', wary]);
