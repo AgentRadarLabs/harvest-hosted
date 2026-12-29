@@ -324,7 +324,7 @@ export function simpleEvent({ event, payload = {} }) {
     return { type: 'speech', speaker: payload.speaker ?? 'Someone', text: payload.text, for_you: payload.addressed !== false && !payload.stop_only,
       ...(payload.stop_only ? { stop: true } : {}), ...(payload.segment_id ? { id: payload.segment_id } : {}) };
   }
-  if (event === 'chat_received') return { type: 'chat', participant: payload.participant_id, text: payload.text, for_you: true };
+  if (event === 'chat_received') return { type: 'chat', participant: payload.participant_id, ...(payload.sender_name ? { speaker: payload.sender_name } : {}), text: payload.text, for_you: true };
   if (event === 'participant_joined' || event === 'participant_left') {
     return payload.is_self ? null : { type: event === 'participant_joined' ? 'joined' : 'left', name: payload.name, participant: payload.participant_id };
   }
