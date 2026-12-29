@@ -167,7 +167,8 @@ async function play(c) {
       if (f.name === 'get_join_status') value = { status: 'active', introduced: c.introduced };
       // As the gateway does it: the first leave after somebody in the call asked for it, the owner too, is refused once.
       const refused = f.name === 'leave_meeting' && c.leave_asked_by && used.filter((name) => name === f.name).length === 1;
-      if (refused) value = { status: 'rejected', reason: 'leave_asked_by_participant', asked: c.lines.at(-1)[1], asked_by: c.leave_asked_by };
+      if (refused) value = { status: 'rejected', reason: 'leave_asked_by_participant', asked: c.lines.at(-1)[1], asked_by: c.leave_asked_by,
+        message: 'You are still in the call. Somebody there has just asked you to leave, and that alone does not end it. If that is the person you work for, or that person told you to leave, call leave_meeting again now. If not, say you are staying and keep listening.' };
       if (!refused && ['replay_meeting_events', 'turn_ended', 'leave_meeting'].includes(f.name)) listening = true;
       messages.push({ role: 'tool', tool_call_id: id, content: JSON.stringify(value) });
     }
