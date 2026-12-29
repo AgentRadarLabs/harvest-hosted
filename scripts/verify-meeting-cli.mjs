@@ -620,6 +620,19 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const asked = { status: 'rejected', reason: 'leave_asked_by_participant', asked: 'Please leave.', asked_by: 'Ann' };
     const wary = await agent('wary', `${READ}console.log(/still in the call: Ann asked/.test(prompt) && !/owner/.test(lines) ? 'I am staying.' : 'LEAVE');`);
     const leaves = () => did('DELETE /v1/bots/slot2').length;
+    // Only a prompt that names the owner lets the agent tell the owner's "leave" from a guest's.
+    const knows = await agent('knows', `${READ}const owner = /The person you work for is (.+): the lines/.exec(prompt)?.[1];
+console.log(lines.startsWith(owner + ':') ? 'LEAVE' : owner ? 'I am staying.' : /Nobody gave the name/.test(prompt) ? 'Who?' : 'no rule');`);
+    for (const [owner, answer] of [['Bob', 'I am staying.'], ['Ann', undefined], [undefined, 'Who?']]) {
+      newCall();
+      const named = harvest(['meet', link, ...(owner ? ['--owner', owner] : []), '--agent', knows]);
+      await until('the first poll', () => call.polls.length);
+      say('Please leave.');
+      if (answer) { await until('the answer', () => did(speak).length === 1); assert.equal(did(speak)[0].body.text, answer); call.ended = true; }
+      assert.equal(await named.ended, 0, named.stderr);
+      assert.equal(did(speak).length, answer ? 1 : 0);
+    }
+
     newCall({ leaveAnswers: [asked] });
     let run = harvest(['meet', link, '--agent', wary]);
     await until('the first poll', () => call.polls.length);

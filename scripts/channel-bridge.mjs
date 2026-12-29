@@ -17,7 +17,7 @@ import { z } from 'zod';
 import { compactChannelEvent, noteNames, OLDER_LINES, withReplyHints } from './channel-events.mjs';
 import CORE from './core-tools.json' with { type: 'json' };
 import { openParticipantPageTunnel } from './participant-page-tunnel.mjs';
-import { fetchRelease, installRelease, installedRuntime, releaseUrl, versionBelow } from './self-update.mjs';
+import { fetchRelease, installRelease, installedRuntime, versionBelow } from './self-update.mjs';
 
 // Must equal package.json "version"; verify-auto-update.mjs fails otherwise.
 const CLIENT_VERSION = '0.3.0';
@@ -480,7 +480,7 @@ function meetingEnded() {
  */
 function updateBetweenCalls() {
   if (inMeeting || updated || updating) return updating;
-  const read = fetchRelease(releaseUrl(options.url), http1Fetch).then(
+  const read = fetchRelease(new URL('/client/harvest-hosted.json', options.url), http1Fetch).then(
     (latest) => { release = latest; return latest; },
     (error) => { log(`release check failed: ${error.message}`); return null; },
   );

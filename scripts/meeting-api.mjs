@@ -297,7 +297,7 @@ export class MeetingApi {
         if (insist) { insist = false; continue; } // the next one leaves
         const { reason, asked, asked_by: askedBy } = answer.body;
         return { status: 'still_in_the_call', reason, asked, ...(askedBy ? { asked_by: askedBy } : {}),
-          guidance: 'Leave again only if this is the person you work for, or that person told you to leave. If not, say you are staying.' };
+          guidance: 'Leave again at once if this is the person you work for, that person told you to leave, or you have to stop. If not, say you are staying.' };
       }
       if (ENDED.has(answer.body.reason)) {
         const over = this.meeting.ended ? 'ended' : this.meeting.lost ? 'lost' : this.overAfter(gone, answer.body);
