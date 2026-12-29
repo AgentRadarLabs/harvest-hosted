@@ -26,6 +26,10 @@ const ENDED_RETRY_MS = 2_000;
 // A wait that comes back empty at once was not held (an older server): do not ask in a tight loop.
 const EMPTY_WAIT_MS = 1_000;
 const LEAVE_GIVE_UP_MS = 60_000;
+// "Harvest, leave" from anybody in the call goes to the agent; without this the bot leaves at once. Older servers ignore it.
+const LEAVE_POLICY = { leave_policy: 'agent_decides' };
+// Then Harvest refuses the first leave after such a request, once per call: is it the agent's own decision?
+export const LEAVE_ASKED = 'leave_asked_by_participant';
 // The gateway refuses a speak over 280 characters.
 const MAX_SPEAK_CHARS = 270;
 const MAX_RETRY_AFTER_MS = 5_000;
@@ -111,7 +115,7 @@ export class MeetingApi {
   async callRequest(method, path, body, signal) {
     const answer = await this.watched(method, path(), body, signal);
     if (answer.body.reason !== 'slot_busy') return answer;
-    const back = await this.watched('POST', '/bots', { meet_url: this.meeting.url }, signal);
+    const back = await this.watched('POST', '/bots', { meet_url: this.meeting.url, ...LEAVE_POLICY }, signal);
     if (isPassing(back) || isRefused(back)) return back;
     if (!back.ok || !back.body.bot_id) return answer;
     // A join that waited in the queue had a queue id until now.
@@ -156,7 +160,7 @@ export class MeetingApi {
 
   /** Joins and waits until the agent is in the call. Returns true when its bot was in this call already. */
   async join(url, { name, context, language }, { onState = () => {}, signal } = {}) {
-    const created = await this.create({ meet_url: url, ...(name ? { bot_name: name } : {}),
+    const created = await this.create({ meet_url: url, ...LEAVE_POLICY, ...(name ? { bot_name: name } : {}),
       ...(context ? { context } : {}), ...(language ? { language } : {}) }, signal);
     const id = created.body.bot_id;
     const started = Date.now();
@@ -278,14 +282,23 @@ export class MeetingApi {
     return answer.ok ? { status: 'passed' } : { status: 'failed', reason: explain(answer) };
   }
 
-  /** Tries for a minute: a bot that stays behind sits in the call without its agent. */
-  async leave() {
+  /**
+   * Tries for a minute: a bot that stays behind sits in the call without its agent. `insist`: nobody is left to decide, so
+   * leave also when somebody in the call has just asked for it.
+   */
+  async leave({ insist = false } = {}) {
     const started = Date.now();
     const gone = {};
     for (let failures = 0; ; failures += 1) {
       const answer = await this.callRequest('DELETE', () => `/bots/${this.meeting.session_id}`);
       if (answer.body.status === 'not_owned') return { status: 'failed', reason: 'this bot was not started by you, so it stays in the call' };
       if (answer.ok) break;
+      if (answer.body.reason === LEAVE_ASKED) {
+        if (insist) { insist = false; continue; } // the next one leaves
+        const { reason, asked, asked_by: askedBy } = answer.body;
+        return { status: 'still_in_the_call', reason, asked, ...(askedBy ? { asked_by: askedBy } : {}),
+          guidance: 'Leave again at once if this is the person you work for, that person told you to leave, or you have to stop. If not, say you are staying.' };
+      }
       if (ENDED.has(answer.body.reason)) {
         const over = this.meeting.ended ? 'ended' : this.meeting.lost ? 'lost' : this.overAfter(gone, answer.body);
         if (over === 'lost') return { status: 'failed', reason: LOST };
@@ -315,7 +328,7 @@ export function simpleEvent({ event, payload = {} }) {
   if (event === 'participant_joined' || event === 'participant_left') {
     return payload.is_self ? null : { type: event === 'participant_joined' ? 'joined' : 'left', name: payload.name, participant: payload.participant_id };
   }
-  if (event === 'participant_command') return { type: 'command', action: payload.action, text: payload.text };
+  if (event === 'participant_command') return { type: 'command', action: payload.action, text: payload.text, ...(payload.agent_decides ? { agent_decides: true } : {}) };
   return null;
 }
 

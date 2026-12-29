@@ -18,15 +18,15 @@ const FORK_KIT_FILES = ['fork-brief.md'];
 const RETIRED_FORK_KIT_FILES = ['meet-start.sh', 'meet-stop.sh', 'selftest.sh', 'fork-settings.json'];
 // Exact SHA-256 values of files installed by published releases (0.2.5 on), not Git history.
 const KNOWN_INSTALLED_SHA256 = {
-  'SKILL.md': ['67a394a5310d21357219c1a246f37af6528618c68eca2b33ed16d6efb919d354', 'a57b5b5637bfea0bfca8dad3b95e33602430c47789bb8b1519da497b3e063703', '04b5597f7baae992efeae7456a0fefea1b2de4a027f46b4bdf246c5d1ceae915', 'fd5571eddba6ba6fd7d4673f698c85946a48287154815feeff1666bff2fd639d', '733a47932e368148389b628d5adc872a0afa6f864b949d099feb169de0ea4b73', '858410dcb72057872d88760c099775abf66c1c7326d86ca1350c8928e338e111', '18188ca11ef43b20b75475a3f2da9a6a57fc09db234ff98aaed5e74eb14709f2', '9404fde261e49dcdec73dce83337c631db505f953c277a84d9873e0402141657', '48b3fe4d43883ebe173d47dd00397a0b0bd445783a29477b8be8023ac8d8c723', '7b26ce2e4c9847587e84e641a561ad540862d33091bc64ebe6d16d84a17ec275', 'dac1ac72a196a12b33cbb07b3625ed633c57ca9c6eded79ec6cc3dbdd80c98cc', 'c14dd965b15aa8f977edd603ea4f864ac74a18d6f38e689a521fa624cd3424e1', 'f10d3a26ddea42f9163bf5cdfb3cc4e7c47ec3844ef6808227aa8b499d69cbc7', '3912dcce4c28ef2fe69fc5a725acbd0a10fa6dcd052819e91ec10a818f34cf5a', '8c9c5429cfda0f6e3f10d58e5986a68d0a20f9e2ffb6a78b1fa634d1eac06a28', '8e1b747bc62022a284319251ae777abfc9abb886f05259811ff8ec833e5d5ca4', '67b29ede2bd2f14a33ee12ee0f2937a99c874fc6d340bd2ddcd8e56f3382c5af', 'd507eeb2c9b34d4dcd048cd75a0d73dcc73c16f1daf2f96acfacdcaeadd3c745', 'fc745ccc37a5b05db0073b0c6e9007afa8843a71ae18c7159ffac2c404138f7b', '80aa8b242de150aff0dc15c2a3774c48dccf8efb0d83a8a11cef61787fb8782b'],
+  'SKILL.md': ['67a394a5310d21357219c1a246f37af6528618c68eca2b33ed16d6efb919d354', 'a57b5b5637bfea0bfca8dad3b95e33602430c47789bb8b1519da497b3e063703', '04b5597f7baae992efeae7456a0fefea1b2de4a027f46b4bdf246c5d1ceae915', 'fd5571eddba6ba6fd7d4673f698c85946a48287154815feeff1666bff2fd639d', '733a47932e368148389b628d5adc872a0afa6f864b949d099feb169de0ea4b73', '858410dcb72057872d88760c099775abf66c1c7326d86ca1350c8928e338e111', '18188ca11ef43b20b75475a3f2da9a6a57fc09db234ff98aaed5e74eb14709f2', '9404fde261e49dcdec73dce83337c631db505f953c277a84d9873e0402141657', '48b3fe4d43883ebe173d47dd00397a0b0bd445783a29477b8be8023ac8d8c723', '7b26ce2e4c9847587e84e641a561ad540862d33091bc64ebe6d16d84a17ec275', 'dac1ac72a196a12b33cbb07b3625ed633c57ca9c6eded79ec6cc3dbdd80c98cc', 'c14dd965b15aa8f977edd603ea4f864ac74a18d6f38e689a521fa624cd3424e1', 'f10d3a26ddea42f9163bf5cdfb3cc4e7c47ec3844ef6808227aa8b499d69cbc7', '3912dcce4c28ef2fe69fc5a725acbd0a10fa6dcd052819e91ec10a818f34cf5a', '8c9c5429cfda0f6e3f10d58e5986a68d0a20f9e2ffb6a78b1fa634d1eac06a28', '8e1b747bc62022a284319251ae777abfc9abb886f05259811ff8ec833e5d5ca4', '67b29ede2bd2f14a33ee12ee0f2937a99c874fc6d340bd2ddcd8e56f3382c5af', 'd507eeb2c9b34d4dcd048cd75a0d73dcc73c16f1daf2f96acfacdcaeadd3c745', 'fc745ccc37a5b05db0073b0c6e9007afa8843a71ae18c7159ffac2c404138f7b', '80aa8b242de150aff0dc15c2a3774c48dccf8efb0d83a8a11cef61787fb8782b', 'ad03bbdf70b74e647d28c4c4d4bd0f4aec7b3761d0b6465399216f22fd659341'],
   'register.mjs': ['da59b75822b96eed4d6195e38d6a0b927c3cde063e354ca7630d85f1597d3bf5'],
   'mcp-headers.mjs': ['a043ea14ad3f1cfa3e4ccae8ccc28f2fec8b7d15ae9b878fdc3ec98203657751'],
   'meet-start.sh': ['ff9622695405aa25b38a4dce7033ea69c0b7c4e47242bd39833bf483e0c5eac6', '4c937f053b0f1a007d54e6b27a145529d33cd18cee7251ca52441895bb1e318f', 'faf0cb6bd89ee1238e0b11b2ef95a48e13f3742f6c0157377c048cdb00627abb'],
   'meet-stop.sh': ['e43be03e9a8bee9a378e0ab289c3b357d9ffff375e3b1cb61bbb84dcb2098c3a'],
   'selftest.sh': ['478b7023f155cb42dca45b9528cbb9c39a24963725a9d8b6d9a9694d9750445e', 'fc4d87aee8dd24b28bb3eb6bc8cd3da63400e28769b5b48661b4eddccfce957b', '36f9ef378ad8712e803578eb8c2e0a7d96688fa65f5ddbd0885dfcccb4099cdc'],
-  'fork-brief.md': ['d0ad11a308f2a73c73d6e0cd66bfa182bbf4a2d4122482cc93683aa9db22f846', '99eff3ca4ff3a4d55807579c81d9752391b140803beac65ca226d9d1ddde1750'],
+  'fork-brief.md': ['d0ad11a308f2a73c73d6e0cd66bfa182bbf4a2d4122482cc93683aa9db22f846', '99eff3ca4ff3a4d55807579c81d9752391b140803beac65ca226d9d1ddde1750', '9c44db01bbd82b319f8e1c38daf0a9e8b8572e5a584592cc4f769fe56b0e1d5c'],
   // The Claude Code plugin file with only the Stop hook.
-  'plugin.json': ['546659a6e2314579adfcb0965ffd725270de21ce61d4fe55f6d7f154b6c145d1'],
+  'plugin.json': ['546659a6e2314579adfcb0965ffd725270de21ce61d4fe55f6d7f154b6c145d1', 'e644a30f54346d3d504121840d6b03d8dd568560da46e136c0c00cb0f2804020'],
   'fork-settings.json': ['e2401be4163117ec042699def666ea4f98b9a1003b03ce7855169bbdcf42f671'],
   'channel-bridge.mjs': [
     '7974ad5893df1bf55d94715d921e3b61834bf2dedbb644cf83d4123c159706d5',
@@ -48,6 +48,7 @@ const KNOWN_INSTALLED_SHA256 = {
     '36ce25f5d74ae3213a8f397ebe932eaf6f5754b95c4f7751738f5ad23befea7d',
     '2bc8986ce2f0a8e9bc524022c3ecae59b73f04d537ea26cd66898b707b788aec',
     '5609f592aa2477f211dd59a9d68e0c43354806441741e83adf989526844b0b74',
+    'cd68a2abb0d1e9673e6bd0b098d72cbd67140acadd19b5ec02b3294ba488c863',
   ],
 };
 // HAR-605: makes the Claude Code skill folder a skills-directory plugin whose Stop hook tells the bridge that a turn
@@ -119,8 +120,8 @@ installFiles(targetDirectory, [
     readFileSync(resolve(repositoryRoot, 'skills', 'harvest', 'fork', name), 'utf8')]) : []),
 ], upgrade);
 if (runtime === 'claude-code' && upgrade) removeRetiredForkKit(resolve(targetDirectory, 'fork'));
-if (runtime === 'claude-code') configureClaudeMcp(bridgeTargetPath);
-if (runtime === 'codex') configureCodexMcp(bridgeTargetPath);
+if (runtime === 'claude-code') configureClaudeMcp(bridgeTargetPath, upgrade);
+if (runtime === 'codex') configureCodexMcp(bridgeTargetPath, upgrade);
 const jsonConfigPaths = {
   cursor: resolve(homedir(), '.cursor', 'mcp.json'),
   gemini: resolve(homedir(), '.gemini', 'settings.json'),
@@ -128,7 +129,7 @@ const jsonConfigPaths = {
   copilot: resolve(process.env.COPILOT_HOME || resolve(homedir(), '.copilot'), 'mcp-config.json'),
   junie: resolve(homedir(), '.junie', 'mcp', 'mcp.json'),
 };
-if (jsonConfigPaths[runtime]) configureJsonMcp(jsonConfigPaths[runtime], bridgeTargetPath, runtime);
+if (jsonConfigPaths[runtime]) configureJsonMcp(jsonConfigPaths[runtime], bridgeTargetPath, runtime, upgrade);
 if (runtime === 'openclaw') {
   // OpenClaw owns JSON5 config. Use its native registry instead of rewriting it as JSON.
   console.log('Skill installed. Register MCP once with `openclaw mcp add` as shown in README; this installer does not modify OpenClaw JSON5.');
@@ -137,10 +138,17 @@ console.log(`Harvest skill installed for ${runtime}: ${targetPath}`);
 
 }
 
-function configureClaudeMcp(bridgePath) {
+/** The bridge arguments our entry must have. An upgrade keeps the Harvest gateway host an entry connects through; any other URL is not ours. */
+function bridgeArgs(bridgePath, existingArgs, upgrade) {
+  const kept = upgrade && /^https:\/\/gateway[a-z0-9-]*\.tryharvest\.ai\/mcp$/.test(existingArgs?.[2]);
+  return [bridgePath, '--url', kept ? existingArgs[2] : 'https://tryharvest.ai/mcp'];
+}
+
+function configureClaudeMcp(bridgePath, upgrade) {
+  const existing = readClaudeMcpEntry();
   const expected = {
     command: process.execPath,
-    args: [bridgePath, '--url', 'https://tryharvest.ai/mcp'],
+    args: bridgeArgs(bridgePath, existing?.args, upgrade),
   };
   const server = JSON.stringify(expected);
   const command = process.platform === 'win32' ? 'claude.cmd' : 'claude';
@@ -149,7 +157,6 @@ function configureClaudeMcp(bridgePath) {
   // instructions, re-pasting the prompt, or just being unsure the first run worked. Before
   // this check the second run died with "MCP server harvest-hosted already exists" and a
   // non-zero exit, which reads as a broken product rather than "nothing to do".
-  const existing = readClaudeMcpEntry();
   if (existing) {
     if (mcpEntryMatches(existing, expected)) {
       console.log('Harvest MCP already configured for Claude Code; nothing to change.');
@@ -179,11 +186,7 @@ function configureClaudeMcp(bridgePath) {
   }
 }
 
-function configureCodexMcp(bridgePath) {
-  const expected = {
-    command: process.execPath,
-    args: [bridgePath, '--url', 'https://tryharvest.ai/mcp'],
-  };
+function configureCodexMcp(bridgePath, upgrade) {
   const current = runRuntimeCli('codex', ['mcp', 'get', 'harvest-hosted', '--json']);
   if (current.ok) {
     let configured;
@@ -194,8 +197,8 @@ function configureCodexMcp(bridgePath) {
     }
     if (
       configured?.transport?.type !== 'stdio'
-      || configured.transport.command !== expected.command
-      || JSON.stringify(configured.transport.args) !== JSON.stringify(expected.args)
+      || configured.transport.command !== process.execPath
+      || JSON.stringify(configured.transport.args) !== JSON.stringify(bridgeArgs(bridgePath, configured.transport.args, upgrade))
     ) {
       fail('existing Codex MCP server differs: harvest-hosted');
     }
@@ -206,7 +209,7 @@ function configureCodexMcp(bridgePath) {
   }
   const added = runRuntimeCli('codex', [
     'mcp', 'add', 'harvest-hosted', '--',
-    expected.command, ...expected.args,
+    process.execPath, ...bridgeArgs(bridgePath),
   ]);
   if (!added.ok) fail(`could not configure Codex MCP: ${added.stderr || added.stdout}`);
 }
@@ -317,13 +320,7 @@ function mcpEntryMatches(existing, expected) {
 }
 
 /** Preserve unrelated client settings and refuse a competing Harvest server. */
-function configureJsonMcp(configPath, bridgePath, runtime) {
-  const expected = {
-    ...(runtime === 'copilot' ? { type: 'local' } : {}),
-    command: process.execPath,
-    args: [bridgePath, '--url', 'https://tryharvest.ai/mcp'],
-    ...(runtime === 'copilot' ? { tools: ['*'] } : {}),
-  };
+function configureJsonMcp(configPath, bridgePath, runtime, upgrade) {
   let config = {};
   const configuredFile = lstatSync(configPath, { throwIfNoEntry: false });
   if (configuredFile) {
@@ -336,6 +333,12 @@ function configureJsonMcp(configPath, bridgePath, runtime) {
     fail('mcpServers must be an object');
   }
   const existing = config.mcpServers?.['harvest-hosted'];
+  const expected = {
+    ...(runtime === 'copilot' ? { type: 'local' } : {}),
+    command: process.execPath,
+    args: bridgeArgs(bridgePath, existing?.args, upgrade),
+    ...(runtime === 'copilot' ? { tools: ['*'] } : {}),
+  };
   if (existing !== undefined) {
     if (!existing || typeof existing !== 'object' || Array.isArray(existing)
         || Object.keys(existing).length !== Object.keys(expected).length
